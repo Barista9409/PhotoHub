@@ -186,7 +186,11 @@ private fun Root(app: PhotoHubApp, openUpdate: Boolean = false, setupLink: Strin
                     com.photohub.app.ui.FolderScreen(URLDecoder.decode(it.arguments!!.getString("name")!!, "UTF-8"), open)
                 }
                 composable("album/{id}/{name}", arguments = listOf(navArgument("id") { type = NavType.LongType })) {
-                    AlbumScreen(it.arguments!!.getLong("id"), open, onDeleted = { nav.popBackStack() })
+                    val aid = it.arguments!!.getLong("id")
+                    AlbumScreen(aid, open, onDeleted = { nav.popBackStack() }, onAddPhotos = { nav.navigate("pick/$aid") })
+                }
+                composable("pick/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) {
+                    com.photohub.app.ui.PickForAlbumScreen(it.arguments!!.getLong("id")) { nav.popBackStack() }
                 }
                 composable("map") { MapScreen(open) }
                 composable("search") { SearchScreen(open) { id, name -> nav.navigate("album/$id/${URLEncoder.encode(name, "UTF-8")}") } }
@@ -235,6 +239,7 @@ private fun titleFor(route: String, name: String?) = when {
     route == "account" -> "設定"
     route == "search" -> "検索"
     route.startsWith("suggest/") -> "消してもよさそうな写真"
+    route.startsWith("pick/") -> "アルバムに写真を追加"
     Dest.entries.any { it.route == route } -> Dest.entries.first { it.route == route }.title
     else -> tabs.firstOrNull { it.route == route }?.label ?: "PhotoHub"
 }

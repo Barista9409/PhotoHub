@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.FamilyRestroom
@@ -428,7 +429,7 @@ fun FolderScreen(bucket: String, onOpen: (List<TimelineItem>, Int) -> Unit) {
 }
 
 @Composable
-fun AlbumScreen(albumId: Long, onOpen: (List<TimelineItem>, Int) -> Unit, onDeleted: () -> Unit = {}) {
+fun AlbumScreen(albumId: Long, onOpen: (List<TimelineItem>, Int) -> Unit, onDeleted: () -> Unit = {}, onAddPhotos: () -> Unit = {}) {
     val ctx = LocalContext.current
     val app = ctx.applicationContext as PhotoHubApp
     val scope = androidx.compose.runtime.rememberCoroutineScope()
@@ -482,6 +483,8 @@ fun AlbumScreen(albumId: Long, onOpen: (List<TimelineItem>, Int) -> Unit, onDele
                     androidx.compose.material3.DropdownMenuItem(text = { Text(if (isPinned) "ピン止めを外す" else "ピン止め") },
                         leadingIcon = { Icon(Icons.Default.PushPin, null) },
                         onClick = { menu = false; com.photohub.app.data.Pins.set(app, listOf(albumId), !isPinned) })
+                    androidx.compose.material3.DropdownMenuItem(text = { Text("写真を追加") }, leadingIcon = { Icon(Icons.Default.AddPhotoAlternate, null) },
+                        onClick = { menu = false; onAddPhotos() })
                     androidx.compose.material3.DropdownMenuItem(text = { Text("ダウンロード") }, leadingIcon = { Icon(Icons.Default.Download, null) },
                         onClick = { menu = false; download = true })
                     androidx.compose.material3.DropdownMenuItem(text = { Text("名前を変える") }, leadingIcon = { Icon(Icons.Default.Edit, null) },
@@ -700,7 +703,8 @@ fun AddToAlbumDialog(items: List<TimelineItem>, onDone: (String?) -> Unit) {
     val ctx = LocalContext.current
     val app = ctx.applicationContext as PhotoHubApp
     val scope = androidx.compose.runtime.rememberCoroutineScope()
-    val albums = app.lists.albums.collectAsState().value ?: emptyList()
+    // newest albums first (the one just made is at the top)
+    val albums = (app.lists.albums.collectAsState().value ?: emptyList()).sortedByDescending { it.id }
     var newName by remember { mutableStateOf("") }
     var shared by remember { mutableStateOf(false) }
     val hashes = items.mapNotNull { it.hash }
@@ -824,3 +828,40 @@ fun SelectableAlbumGrid(albums: List<com.photohub.app.data.db.AlbumWithCount>, o
     }
 }
 
+
+
+/** 「写真を追加」 from inside an album: choose photos (tap to choose) and add them to it. */
+@Composable
+fun PickForAlbumScreen(albumId: Long, onDone: () -> Unit) {
+    val ctx = LocalContext.current
+    val app = ctx.applicationContext as PhotoHubApp
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val albums by app.lists.albums.collectAsState()
+    val album = albums?.firstOrNull { it.id == albumId }
+    // a family album takes the family's photos too; an own album the person's own
+    val mine by app.lists.timeline.collectAsState()
+    val family by app.lists.shared.collectAsState()
+    val inAlbum by app.db.media().album(albumId).collectAsState(initial = emptyList())
+    val pool = (if (album?.shared == true) (family.orEmpty() + mine.orEmpty()).distinctBy { it.itemKey } else mine)
+        ?: run { Loading(); return }
+    val there = remember(inAlbum) { inAlbum.mapNotNull { it.hash }.toSet() }
+    val items = remember(pool, there) { pool.filter { it.hash == null || it.hash !in there }.sortedByDescending { it.takenAt } }
+    MediaGrid(items, { _, _ -> }, header = {
+        Text("「${album?.name ?: "アルバム"}」に入れる写真をタップして選び、上の「追加」を押してください（もう入っている写真は出ていません）",
+            style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(12.dp))
+    }, zoomBar = true, onPick = { list ->
+        val hashes = list.mapNotNull { it.hash }
+        scope.launch {
+            val msg = when {
+                hashes.isEmpty() -> "Synologyにある写真を選んでください（スマホにしかない写真は、送ったあとで追加できます）"
+                else -> try {
+                    app.net.api()!!.addToAlbum(albumId, com.photohub.app.data.api.HashesBody(hashes))
+                    com.photohub.app.data.SyncWorker.runNow(ctx, light = true)
+                    "${hashes.size} 枚を追加しました" + if (hashes.size < list.size) "（スマホにしかない ${list.size - hashes.size} 枚は、送ったあとで追加できます）" else ""
+                } catch (e: Exception) { "追加できませんでした（${e.message}）" }
+            }
+            android.widget.Toast.makeText(ctx, msg, android.widget.Toast.LENGTH_LONG).show()
+            if (hashes.isNotEmpty()) onDone()
+        }
+    })
+}

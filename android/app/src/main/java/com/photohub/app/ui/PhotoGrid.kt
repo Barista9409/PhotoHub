@@ -156,7 +156,9 @@ fun dayLabel(d: LocalDate, today: LocalDate = LocalDate.now()): String {
 @Composable
 fun MediaGrid(allItems: List<TimelineItem>, onOpen: (List<TimelineItem>, Int) -> Unit, header: (@Composable () -> Unit)? = null,
               zoomBar: Boolean = false, albumId: Long? = null, legend: Boolean = true, refreshable: Boolean = false,
-              onExclude: ((List<TimelineItem>) -> Unit)? = null) {
+              onExclude: ((List<TimelineItem>) -> Unit)? = null,
+              /** picking photos for something (「アルバムに写真を追加」): a tap chooses, the bar only has 「追加」 */
+              onPick: ((List<TimelineItem>) -> Unit)? = null) {
     var kindFilter by rememberSaveable { mutableStateOf("") }   // "" / photo / video
     val gone by com.photohub.app.data.Deleter.hidden.collectAsState()   // deleted a moment ago: off the screen at once
     val items = remember(allItems, kindFilter, gone) {
@@ -299,7 +301,7 @@ fun MediaGrid(allItems: List<TimelineItem>, onOpen: (List<TimelineItem>, Int) ->
                     Box(Modifier.aspectRatio(1f).background(Color(0x22888888))
                         .combinedClickable(
                             onClick = {
-                                if (selecting) selected = if (isSel) selected - it.itemKey else selected + it.itemKey
+                                if (selecting || onPick != null) selected = if (isSel) selected - it.itemKey else selected + it.itemKey
                                 else if (level.group != "day") setLevel(DAY_LEVEL, idx)   // like Google Photos: zoom into that day
                                 else onOpen(shown, idx)
                             },
@@ -338,7 +340,11 @@ fun MediaGrid(allItems: List<TimelineItem>, onOpen: (List<TimelineItem>, Int) ->
                 var more by remember { mutableStateOf(false) }
                 fun chosen() = items.filter { it.itemKey in selected }
                 fun onSyno() = chosen().filter { it.hash != null }
-                Row(Modifier.padding(horizontal = 4.dp).height(56.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (onPick != null) Row(Modifier.padding(horizontal = 4.dp).height(56.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton({ selected = emptySet() }) { Icon(Icons.Default.Close, "選ぶのをやめる") }
+                    Text("${selected.size} 件", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, maxLines = 1)
+                    androidx.compose.material3.Button({ onPick(chosen()) }) { Text("追加") }
+                } else Row(Modifier.padding(horizontal = 4.dp).height(56.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconButton({ selected = emptySet() }) { Icon(Icons.Default.Close, "選択をやめる") }
                     Text("${selected.size} 件", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, maxLines = 1)
                     val all = items.size == selected.size
