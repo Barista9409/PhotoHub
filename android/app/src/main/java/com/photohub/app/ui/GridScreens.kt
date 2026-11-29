@@ -779,7 +779,9 @@ fun SelectableAlbumGrid(albums: List<com.photohub.app.data.db.AlbumWithCount>, o
             AlbumCard(a, selected = if (picked.isNotEmpty()) a.id in picked else null, onLongClick = { picked = picked + a.id }) {
                 if (picked.isNotEmpty()) picked = if (a.id in picked) picked - a.id else picked + a.id else onAlbum(a.id, a.name)
             }
-        } })
+        } },
+            // like マイフォト: the family's albums with the newest photos (look-alikes thinned out)
+            recent = remember(albums) { albums.filter { it.count > 0 }.sortedByDescending { it.latest ?: 0 }.take(48) })
     }
     androidx.activity.compose.BackHandler(enabled = picking) { picked = emptySet() }
     mergeOf?.let { list ->
