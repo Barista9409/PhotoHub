@@ -31,7 +31,8 @@ enum class SpaceHow { SHARE, COPY, MOVE }
 private data class HowOption(val how: SpaceHow, val label: String, val note: String)
 
 private fun options(toFamily: Boolean, album: Boolean) = if (toFamily) listOf(
-    HowOption(SpaceHow.SHARE, "共有（おすすめ）", "ファイルはそのまま。家族にも見えるようになります"),
+    HowOption(SpaceHow.SHARE, "共有（おすすめ）", if (album) "ファイルはそのまま。家族にも見えるようになり、マイフォトでの変更（名前・写真・まとめる）もファミリーに反映されます"
+        else "ファイルはそのまま。家族にも見えるようになります"),
     HowOption(SpaceHow.COPY, "コピー", "家族の共有フォルダにもう1つ置きます（Synology Photos の共有スペースにも出ます）"),
     HowOption(SpaceHow.MOVE, "移動", "家族の共有フォルダへ移します（マイフォトからはなくなります）"),
 ) else listOf(
@@ -105,7 +106,11 @@ suspend fun runAlbumSpace(app: PhotoHubApp, albumId: Long, toFamily: Boolean, ho
     val place = if (toFamily) "ファミリー" else "マイフォト"
     return try {
         when (how) {
-            SpaceHow.SHARE -> "アルバムを${place}に共有しました（写真 ${api.familyAlbum(albumId)["shared"] ?: 0} 枚。ファイルはそのまま）"
+            SpaceHow.SHARE -> api.familyAlbum(albumId).let { r ->
+                "アルバムを${place}に共有しました（写真 ${r["shared"] ?: 0} 枚。ファイルはそのまま）。" +
+                    "これからは、マイフォトで名前を変えたり写真を足したり、まとめたりすると、ファミリーにも反映されます" +
+                    ((r["removed"] ?: 0L).takeIf { it > 0 }?.let { "（前に共有した古いアルバム $it 件をまとめました）" } ?: "")
+            }
             SpaceHow.COPY -> "アルバムを${place}にコピーしました（写真 ${api.copyAlbum(albumId, CopyToBody(to))["copied"] ?: 0} 枚）"
             SpaceHow.MOVE -> "アルバムを${place}へ移動しました（写真 ${api.moveAlbum(albumId, CopyToBody(to))["moved"] ?: 0} 枚）"
         }

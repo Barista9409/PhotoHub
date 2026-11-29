@@ -675,21 +675,9 @@ def create_app(settings: Settings, db: Database) -> FastAPI:
 
     @app.post("/api/albums/{album_id}/family")
     def album_family(album_id: int, user: User = Depends(auth)) -> dict:
-        """An own album -> a family album with the same photos; the photos are shared (not copied)."""
-        from .albums import _album_name_free, create
-        with db.session() as s:
-            a = s.get(Album, album_id)
-            if a is None or a.owner_id != user.id:
-                raise HTTPException(404, "album not found")
-            ms = list(s.execute(select(Media).join(AlbumItem, AlbumItem.media_id == Media.id)
-                                .where(AlbumItem.album_id == a.id, Media.status == "active")).scalars())
-            for m in ms:
-                if m.owner_id == user.id and not m.family_shared:
-                    m.family_shared = True
-                    touch_media(s, m)
-            hashes, name = [m.content_hash for m in ms], a.name
-        new_id = create(db, settings, user, _album_name_free(db, name, True, user), hashes, shared=True)
-        return {"album_id": new_id, "shared": len(hashes)}
+        """An own album -> a family album with the same photos (shared, not copied) that keeps following it."""
+        from . import albums as al
+        return _album_call(lambda: al.share_with_family(db, settings, user, album_id))
 
     @app.post("/api/albums/{album_id}/copy")
     def album_copy(album_id: int, body: CopyTo, user: User = Depends(auth)) -> dict:

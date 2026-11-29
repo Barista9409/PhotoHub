@@ -14,7 +14,7 @@ from pathlib import Path
 from sqlalchemy import select
 
 from .config import Settings
-from .db import Album, AlbumItem, Database, Media, User, can_see, kv_get, kv_set, log_event, next_rev, touch_media
+from .db import KV, Album, AlbumItem, Database, Media, User, can_see, kv_get, kv_set, log_event, next_rev, touch_media
 
 LIST = 100
 
@@ -77,6 +77,7 @@ def rename(db: Database, settings: Settings, user: User, album_id: int, name: st
         for ai in s.execute(select(AlbumItem).where(AlbumItem.album_id == a.id)).scalars():
             touch_media(s, s.get(Media, ai.media_id))
     _push(db, settings, user, album_id, rename=True)
+    follow_family(db, settings, user, album_id)
 
 
 def _detach_auto(s, a: Album) -> None:  # noqa: ANN001
@@ -109,6 +110,10 @@ def delete(db: Database, settings: Settings, user: User, album_id: int) -> None:
                 touch_media(s, m)
         s.flush()  # items first (foreign key)
         s.delete(a)
+        for k in (f"famlink:{a.id}", f"famlinked:{a.id}"):
+            row = s.get(KV, k)
+            if row is not None:
+                s.delete(row)
         if syno:
             # deleted here: never bring it back from Synology Photos, even if deleting it there fails
             kv_set(s, f"albumgone:{user.id}:{syno}", "1")
@@ -122,6 +127,105 @@ def delete(db: Database, settings: Settings, user: User, album_id: int) -> None:
             kv_set(s, gone_key(origin, None if owner == "None" else int(owner), key), "1")
     if syno:
         _synology(db, settings, user, lambda ses: ses.call("SYNO.Foto.Browse.Album", "delete", 1, id=[syno]))
+
+
+def _items(s, album_id: int) -> set[int]:  # noqa: ANN001
+    return set(s.execute(select(AlbumItem.media_id).join(Media, Media.id == AlbumItem.media_id)
+                         .where(AlbumItem.album_id == album_id, Media.status == "active")).scalars())
+
+
+def share_with_family(db: Database, settings: Settings, user: User, own_id: int) -> dict:
+    """「家族に共有」 of an own album: a family album that keeps following it (name, photos) from then on.
+    Shared again after it was changed without the link (made by an older version), it finds the family
+    album(s) it made before: the one most like it is brought up to date, the ones whose photos are all in
+    it now (albums merged in マイフォト) are removed - so the family side matches マイフォト again."""
+    with db.session() as s:
+        own = s.get(Album, own_id)
+        if own is None or own.owner_id != user.id:
+            raise AlbumError("album not found")
+        mine = _items(s, own.id)
+        link = kv_get(s, f"famlink:{own.id}")
+        fam = s.get(Album, int(link)) if link else None
+        removed = 0
+        if fam is None:
+            # family albums made by hand that are made of this album's photos
+            best, best_share = None, 0.0
+            contained = []
+            for a in s.execute(select(Album).where(Album.owner_id.is_(None), Album.origin == "manual")).scalars():
+                if kv_get(s, f"famlinked:{a.id}"):
+                    continue   # following another album
+                theirs = _items(s, a.id)
+                if not theirs or not mine:
+                    continue
+                share = len(theirs & mine) / len(theirs)
+                if share >= 0.6 and share > best_share:
+                    best, best_share = a, share
+                if theirs <= mine:
+                    contained.append(a)
+            fam = best
+            for a in contained:
+                if a is not best:
+                    for ai in list(s.execute(select(AlbumItem).where(AlbumItem.album_id == a.id)).scalars()):
+                        touch_media(s, s.get(Media, ai.media_id))
+                        s.delete(ai)
+                    s.flush()
+                    s.delete(a)
+                    removed += 1
+            if fam is not None:
+                kv_set(s, f"famlink:{own.id}", str(fam.id))
+                kv_set(s, f"famlinked:{fam.id}", str(own.id))
+        fam_id, name = (fam.id if fam else None), own.name
+    if fam_id is None:
+        hashes = []
+        with db.session() as s:
+            hashes = [s.get(Media, i).content_hash for i in _items(s, own_id)]
+        fam_id = create(db, settings, user, _album_name_free(db, name, True, user), hashes, shared=True)
+        with db.session() as s:
+            kv_set(s, f"famlink:{own_id}", str(fam_id))
+            kv_set(s, f"famlinked:{fam_id}", str(own_id))
+    n = follow_family(db, settings, user, own_id)
+    return {"album_id": fam_id, "shared": n, "removed": removed}
+
+
+def follow_family(db: Database, settings: Settings, user: User, own_id: int) -> int:
+    """The family album of an own album (家族に共有) takes its name and photos; the photos are shared with
+    the family (not copied). Nothing when the album was never shared. Returns how many photos it has."""
+    with db.session() as s:
+        link = kv_get(s, f"famlink:{own_id}")
+        if not link:
+            return 0
+        own, fam = s.get(Album, own_id), s.get(Album, int(link))
+        if own is None or fam is None:
+            k = s.get(KV, f"famlink:{own_id}")
+            if k is not None:
+                s.delete(k)
+            return 0
+        want = _items(s, own.id)
+        have = {ai.media_id: ai for ai in s.execute(select(AlbumItem).where(AlbumItem.album_id == fam.id)).scalars()}
+        changed = False
+        for mid in want:
+            m = s.get(Media, mid)
+            if m.owner_id == user.id and not m.family_shared:
+                m.family_shared = True
+                touch_media(s, m)
+            if mid not in have:
+                s.add(AlbumItem(album_id=fam.id, media_id=mid))
+                touch_media(s, m)
+                changed = True
+        for mid, ai in have.items():
+            if mid not in want:
+                s.delete(ai)
+                touch_media(s, s.get(Media, mid))
+                changed = True
+        if fam.name != own.name:
+            taken = s.execute(select(Album.id).where(Album.owner_id.is_(None), Album.origin == fam.origin,
+                                                     Album.name == own.name, Album.id != fam.id)).first()
+            if taken is None:
+                fam.name = own.name
+                changed = True
+        if changed:
+            _bump(s, fam)
+        return len(want)
 
 
 def change(db: Database, settings: Settings, user: User, album_id: int, add: list[str], remove: list[str]) -> int:
@@ -146,6 +250,7 @@ def change(db: Database, settings: Settings, user: User, album_id: int, add: lis
                 kv_set(s, f"devicerm:{a.id}:{m.id}", "1")
         _bump(s, a)
     _push(db, settings, user, album_id, add=add, remove=remove)
+    follow_family(db, settings, user, album_id)   # its family album (家族に共有) follows
     return n
 
 
@@ -325,6 +430,24 @@ def merge(db: Database, settings: Settings, user: User, ids: list[int], name: st
         if any(a is None or not _may_edit(user, a) for a in albums):
             raise AlbumError("album not found")
         target = albums[0]
+        # albums shared with the family (家族に共有): the target keeps (or takes over) one family album, the
+        # family albums of the others go - the family side is merged too
+        fams = [kv_get(s, f"famlink:{a.id}") for a in albums]
+        if not fams[0]:
+            first = next((f for f in fams[1:] if f), None)
+            if first:
+                kv_set(s, f"famlink:{target.id}", first)
+                kv_set(s, f"famlinked:{first}", str(target.id))
+                fams[0] = first
+        for f in fams[1:]:
+            if f and f != fams[0]:
+                fa = s.get(Album, int(f))
+                if fa is not None:
+                    for ai in list(s.execute(select(AlbumItem).where(AlbumItem.album_id == fa.id)).scalars()):
+                        touch_media(s, s.get(Media, ai.media_id))
+                        s.delete(ai)
+                    s.flush()
+                    s.delete(fa)
         hashes = []
         for a in albums[1:]:
             for ai in s.execute(select(AlbumItem).where(AlbumItem.album_id == a.id)).scalars():

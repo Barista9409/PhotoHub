@@ -272,3 +272,44 @@ def test_files_moved_by_the_old_duplicate_rule_go_back(settings, db):
     organize.refresh_duplicates(db, settings)
     c = TestClient(create_app(settings, db))
     assert c.get("/api/duplicates", headers={"Authorization": f"Bearer {tr}"}).json()["items"] == []   # two named folders: both stay
+
+
+def test_family_album_follows_its_own_album(settings, db):
+    """家族に共有 of an album: renaming, adding and merging in マイフォト show on ファミリー too; an album
+    shared by an older version (no link) is found again and brought up to date by sharing it again."""
+    from photohub.db import Album, AlbumItem
+    reo, tr = add_user(db, settings, "reo")
+    root = Path(reo.personal_root)
+    root.mkdir(parents=True, exist_ok=True)
+    for i in range(6):
+        (root / f"p{i}.jpg").write_bytes(make_image(100 + i))
+    scan(db, settings, scan_roots(db, settings), apply=True)
+    c = TestClient(create_app(settings, db))
+    h = {"Authorization": f"Bearer {tr}"}
+    with db.session() as s:
+        hs = {Path(m.nas_path).name: m.content_hash for m in s.execute(select(Media)).scalars()}
+
+    def fam():
+        with db.session() as s:
+            return sorted((a.name, len(list(s.execute(select(AlbumItem).where(AlbumItem.album_id == a.id)).scalars())))
+                          for a in s.execute(select(Album).where(Album.owner_id.is_(None))).scalars())
+
+    a1 = c.post("/api/albums", json={"name": "加賀", "hashes": [hs["p0.jpg"], hs["p1.jpg"]], "shared": False}, headers=h).json()["id"]
+    a2 = c.post("/api/albums", json={"name": "金沢", "hashes": [hs["p2.jpg"]], "shared": False}, headers=h).json()["id"]
+    c.post(f"/api/albums/{a1}/family", headers=h)
+    c.post(f"/api/albums/{a2}/family", headers=h)
+    assert fam() == [("加賀", 2), ("金沢", 1)]
+    c.put(f"/api/albums/{a1}", json={"name": "北陸旅行"}, headers=h)
+    c.post(f"/api/albums/{a1}/add", json={"hashes": [hs["p3.jpg"]]}, headers=h)
+    assert fam() == [("北陸旅行", 3), ("金沢", 1)]
+    c.post("/api/albums/merge", json={"ids": [a1, a2], "name": "北陸"}, headers=h)
+    assert fam() == [("北陸", 4)]
+    # shared by an older version (no link), then changed in マイフォト: sharing again puts it right
+    b1 = c.post("/api/albums", json={"name": "旧1", "hashes": [hs["p4.jpg"]], "shared": False}, headers=h).json()["id"]
+    b2 = c.post("/api/albums", json={"name": "旧2", "hashes": [hs["p5.jpg"]], "shared": False}, headers=h).json()["id"]
+    c.post("/api/albums", json={"name": "旧1", "hashes": [hs["p4.jpg"]], "shared": True}, headers=h)
+    c.post("/api/albums", json={"name": "旧2", "hashes": [hs["p5.jpg"]], "shared": True}, headers=h)
+    c.post("/api/albums/merge", json={"ids": [b1, b2], "name": "まとめ"}, headers=h)
+    r = c.post(f"/api/albums/{b1}/family", headers=h).json()
+    assert r["removed"] == 1
+    assert fam() == [("まとめ", 2), ("北陸", 4)]
