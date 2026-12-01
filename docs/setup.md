@@ -241,6 +241,17 @@ tail -n 400 "$LOG" > "$LOG.tmp" 2>/dev/null && mv "$LOG.tmp" "$LOG"
    - 「作成」（表示されるクライアントIDは、どこにも入力しなくて大丈夫です）
 
 
+### 3-2. アルバムのリンクを LINE で送れるようにする（管理者が1回だけ・約2分）
+
+家族のアルバムの ︙ →「リンクを送る（LINEなど）」で送ったリンクを押すと、PhotoHub が開いてそのアルバムが出ます。リンクの行き先のページを GitHub に置くため、1回だけ設定します。
+
+1. ブラウザで https://github.com/Barista9409/PhotoHub/settings/pages を開く
+2. 「Build and deployment」の「Source」を「**Deploy from a branch**」にする
+3. 「Branch」を「**main**」、フォルダを「**/docs**」にして「Save」
+4. 数分後、https://barista9409.github.io/PhotoHub/open/album.html が開けば完了
+
+> リンクのページには、アルバムの番号と名前しか入りません。写真は、家族の PhotoHub にログインしている人にしか見えません。
+
 ## 4. 家族を迎える（一人ずつ）
 
 家族がすることは「[家族向けガイド](family.md)」にまとめてあります。管理者は、その前後に次の準備をします。

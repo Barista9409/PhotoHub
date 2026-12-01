@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.filled.PushPin
@@ -483,6 +484,17 @@ fun AlbumScreen(albumId: Long, onOpen: (List<TimelineItem>, Int) -> Unit, onDele
                     androidx.compose.material3.DropdownMenuItem(text = { Text(if (isPinned) "ピン止めを外す" else "ピン止め") },
                         leadingIcon = { Icon(Icons.Default.PushPin, null) },
                         onClick = { menu = false; com.photohub.app.data.Pins.set(app, listOf(albumId), !isPinned) })
+                    // a family album: a link for LINE etc. that opens it in the family's PhotoHub
+                    if (album?.shared == true) androidx.compose.material3.DropdownMenuItem(text = { Text("リンクを送る（LINEなど）") },
+                        leadingIcon = { Icon(Icons.Default.Share, null) }, onClick = {
+                            menu = false
+                            val name = album?.name ?: "アルバム"
+                            val url = "https://barista9409.github.io/PhotoHub/open/album.html?id=$albumId&n=" +
+                                java.net.URLEncoder.encode(name, "UTF-8").replace("+", "%20") + "&openExternalBrowser=1"
+                            val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain")
+                                .putExtra(android.content.Intent.EXTRA_TEXT, "PhotoHub のアルバム「$name」\n$url")
+                            ctx.startActivity(android.content.Intent.createChooser(send, "アルバムのリンクを送る"))
+                        })
                     androidx.compose.material3.DropdownMenuItem(text = { Text("写真を追加") }, leadingIcon = { Icon(Icons.Default.AddPhotoAlternate, null) },
                         onClick = { menu = false; onAddPhotos() })
                     androidx.compose.material3.DropdownMenuItem(text = { Text("ダウンロード") }, leadingIcon = { Icon(Icons.Default.Download, null) },

@@ -79,7 +79,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
-        intent.data?.takeIf { it.scheme == "photohub" }?.let { setupLink.value = it.toString() }
+        // the same link twice (opened again from LINE) still opens it: a fresh value each time
+        intent.data?.takeIf { it.scheme == "photohub" }?.let { setupLink.value = it.buildUpon().fragment("${System.nanoTime()}").build().toString() }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -132,7 +133,17 @@ private fun Root(app: PhotoHubApp, openUpdate: Boolean = false, setupLink: Strin
             if (openUpdate) nav.navigate("account")
         }
     }
-    LaunchedEffect(setupLink) { if (setupLink != null) nav.navigate("setup") }
+    LaunchedEffect(setupLink) {
+        val link = setupLink ?: return@LaunchedEffect
+        val u = android.net.Uri.parse(link)
+        if (u.host == "album") {
+            // a family album someone sent (LINE ...): open it, by its name if this phone knows it already
+            val id = u.pathSegments.firstOrNull()?.toLongOrNull() ?: u.getQueryParameter("id")?.toLongOrNull() ?: return@LaunchedEffect
+            com.photohub.app.data.SyncWorker.runNow(app, light = true)
+            val name = app.lists.albums.value?.firstOrNull { it.id == id }?.name ?: "アルバム"
+            nav.navigate("album/$id/${URLEncoder.encode(name, "UTF-8")}")
+        } else nav.navigate("setup")
+    }
     val open: (List<TimelineItem>, Int) -> Unit = { list, i -> UiState.viewerItems = list; nav.navigate("viewer/$i") }
     val fullScreen = route.startsWith("viewer") || route == "setup"
     val upd by app.updater.state.collectAsState()
@@ -218,7 +229,7 @@ private fun Root(app: PhotoHubApp, openUpdate: Boolean = false, setupLink: Strin
                 composable(Dest.BACKUP_FOLDERS.route) { com.photohub.app.ui.BackupFoldersScreen() }
                 composable("suggest/{kind}") { com.photohub.app.ui.SuggestScreen(it.arguments!!.getString("kind")!!, open) }
                 composable("setup") {
-                    SetupScreen(setupLink, onDone = {
+                    SetupScreen(setupLink?.substringBefore("#")?.takeIf { it.startsWith("photohub://setup") }, onDone = {
                         nav.navigate("timeline") { popUpTo("timeline") { inclusive = true } }
                     })
                 }

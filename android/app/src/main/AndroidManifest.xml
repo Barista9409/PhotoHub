@@ -53,6 +53,13 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="photohub" android:host="setup" />
             </intent-filter>
+            <!-- a family album sent by LINE etc.: https://barista9409.github.io/PhotoHub/open/album.html?id=.. -> photohub://album/<id> -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="photohub" android:host="album" />
+            </intent-filter>
         </activity>
 
         <!-- "Open with" from other apps: lets PhotoHub act as the default gallery -->

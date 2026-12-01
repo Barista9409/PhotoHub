@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>PhotoHub のアルバム</title>
+<style>
+  :root { color-scheme: light dark; --bg: #fdfbff; --fg: #1b1b1f; --sub: #5f5e66; --accent: #5b4fc4; --card: #f1eff7; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #131316; --fg: #e5e1e6; --sub: #a9a6b0; --accent: #c6bfff; --card: #1f1f24; } }
+  body { margin: 0; background: var(--bg); color: var(--fg); font-family: system-ui, sans-serif; }
+  main { max-width: 480px; margin: 0 auto; padding: 48px 16px; text-align: center; }
+  h1 { font-size: 22px; margin: 0 0 8px; }
+  p { color: var(--sub); line-height: 1.7; }
+  a.btn { display: block; margin: 24px 0 12px; padding: 16px; border-radius: 28px; background: var(--accent); color: var(--bg);
+          font-size: 18px; font-weight: 600; text-decoration: none; }
+  .card { background: var(--card); border-radius: 16px; padding: 16px; margin-top: 32px; text-align: left; font-size: 14px; }
+  .card a { color: var(--accent); }
+</style>
+</head>
+<body>
+<main>
+  <h1 id="title">家族のアルバム</h1>
+  <p>PhotoHub アプリで開きます</p>
+  <a class="btn" id="open" href="#">PhotoHub で開く</a>
+  <div class="card">
+    <b>開かないときは</b><br>
+    ・PhotoHub アプリが入っていない：<a href="https://github.com/Barista9409/PhotoHub/releases/latest/download/PhotoHub.apk">アプリを入れる</a><br>
+    ・LINE の中で開いている：右上のメニューから「ブラウザで開く」を選んでから、上のボタンを押してください<br>
+    ・このアルバムは、家族の PhotoHub にログインしている人だけが見られます
+  </div>
+</main>
+<script>
+  // photohub://album/<id> - the app opens the family album (Android: through an intent: link)
+  const q = new URLSearchParams(location.search);
+  const id = (q.get("id") || "").replace(/[^0-9]/g, "");
+  const name = q.get("n");
+  if (name) document.getElementById("title").textContent = "「" + name + "」";
+  const apk = "https://github.com/Barista9409/PhotoHub/releases/latest/download/PhotoHub.apk";
+  const link = /android/i.test(navigator.userAgent)
+    ? "intent://album/" + id + "#Intent;scheme=photohub;package=com.photohub.app;S.browser_fallback_url=" + encodeURIComponent(apk) + ";end"
+    : "photohub://album/" + id;
+  const btn = document.getElementById("open");
+  btn.href = link;
+  if (id) setTimeout(() => { location.href = link; }, 300);   // opened from a tap in another app: go straight to the app
+</script>
+</body>
+</html>
