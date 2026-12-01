@@ -101,6 +101,10 @@ data class TagSearch(val tags: List<TagCount> = emptyList(), val hashes: List<St
 data class HashList(val hashes: List<String> = emptyList())
 
 @Serializable
+data class AlbumFilesBody(@SerialName("file_hashes") val fileHashes: List<String>, @SerialName("album_id") val albumId: Long? = null,
+                          val name: String? = null, val shared: Boolean = false)
+
+@Serializable
 data class PinsBody(val ids: List<Long> = emptyList())
 
 @Serializable
@@ -340,6 +344,7 @@ interface PhotoHubApi {
     @POST("api/albums/{id}/copy") suspend fun copyAlbum(@Path("id") id: Long, @Body body: CopyToBody): Map<String, Long>
     // share without copying: the one file stays where it is, the family can see it
     @POST("api/media/family") suspend fun familyShare(@Body body: FavoriteBody): Map<String, Int>
+    @POST("api/albums/files") suspend fun albumFiles(@Body body: AlbumFilesBody): Map<String, Long>
     @GET("api/albums/pins") suspend fun pins(): PinsBody
     @retrofit2.http.PUT("api/albums/pins") suspend fun setPins(@Body body: PinsBody): PinsBody
     @POST("api/albums/{id}/move") suspend fun moveAlbum(@Path("id") id: Long, @Body body: CopyToBody): Map<String, Long>

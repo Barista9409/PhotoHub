@@ -70,6 +70,8 @@ class Service:
                     return
                 kv_set(s, "dry_incoming_at", datetime.now().isoformat())
         rep = process_incoming(self.db, self.s, apply=self.s.apply)
+        from .albums import add_waiting
+        add_waiting(self.db, self.s)   # photos shared from other apps: into their album now that they are filed
         if rep.new and not rep.dry_run:
             self._after_import()
 

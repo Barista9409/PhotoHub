@@ -462,3 +462,67 @@ def merge(db: Database, settings: Settings, user: User, ids: list[int], name: st
     if name and name.strip():
         rename(db, settings, user, tid, name)
     return tid
+
+
+# ---- 「共有」 from other apps (LINE ...): photos sent from the phone go into an album once they are filed ----
+
+def add_files(db: Database, settings: Settings, user: User, file_hashes: list[str], album_id: int | None = None,
+              name: str | None = None, shared: bool = False) -> dict:
+    """Photos by their file hash (what the phone sent) into an album - a new one (name) or an existing one.
+    The ones the Synology has not filed yet go in as soon as it has (add_waiting, after every incoming run)."""
+    from .db import Upload
+    if album_id is None:
+        album_id = create(db, settings, user, _album_name_free(db, (name or "").strip() or "共有された写真", shared, user),
+                          [], shared=shared)
+    with db.session() as s:
+        a = s.get(Album, album_id)
+        if a is None or not _may_edit(user, a):
+            raise AlbumError("album not found")
+    now, waiting = [], 0
+    with db.session() as s:
+        for fh in dict.fromkeys(h.lower() for h in file_hashes[:2000]):
+            m = s.execute(select(Media).where(Media.file_hash == fh, Media.status == "active")).scalars().first()
+            if m is None:
+                up = s.execute(select(Upload).where(Upload.user_id == user.id, Upload.file_hash == fh,
+                                                    Upload.media_id.is_not(None))).scalars().first()
+                m = s.get(Media, up.media_id) if up else None
+            if m is not None and can_see(s, user, m):
+                now.append(m.content_hash)
+            else:
+                key = f"albumwait:{user.id}:{fh}"
+                ids = set(filter(None, (kv_get(s, key) or "").split(",")))
+                kv_set(s, key, ",".join(sorted(ids | {str(album_id)})))
+                waiting += 1
+    if now:
+        change(db, settings, user, album_id, add=now, remove=[])
+    return {"album_id": album_id, "added": len(now), "waiting": waiting}
+
+
+def add_waiting(db: Database, settings: Settings) -> int:
+    """Photos waiting to go into an album (add_files) that the Synology has filed now: put them in."""
+    from .db import Upload
+    todo: dict[tuple[int, int], list[str]] = {}
+    with db.session() as s:
+        for k in list(s.execute(select(KV).where(KV.key.like("albumwait:%"))).scalars()):
+            _, uid, fh = k.key.split(":", 2)
+            up = s.execute(select(Upload).where(Upload.user_id == int(uid), Upload.file_hash == fh,
+                                                Upload.media_id.is_not(None))).scalars().first()
+            m = s.get(Media, up.media_id) if up else None
+            if m is None:
+                continue   # not filed yet (or not arrived yet): keep waiting
+            for aid in filter(None, (k.value or "").split(",")):
+                todo.setdefault((int(uid), int(aid)), []).append(m.content_hash)
+            s.delete(k)
+    n = 0
+    for (uid, aid), hashes in todo.items():
+        with db.session() as s:
+            u = s.get(User, uid)
+            if u is not None:
+                s.expunge(u)
+        if u is None:
+            continue
+        try:
+            n += change(db, settings, u, aid, add=hashes, remove=[])
+        except AlbumError:
+            pass   # the album was deleted meanwhile
+    return n

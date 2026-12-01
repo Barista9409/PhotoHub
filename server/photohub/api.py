@@ -112,6 +112,13 @@ class Pins(BaseModel):
     ids: list[int]
 
 
+class AlbumFiles(BaseModel):
+    file_hashes: list[str]
+    album_id: int | None = None
+    name: str | None = None
+    shared: bool = False
+
+
 class Redeem(BaseModel):
     code: str
     device: str | None = None
@@ -528,6 +535,13 @@ def create_app(settings: Settings, db: Database) -> FastAPI:
     def album_create(body: AlbumNew, user: User = Depends(auth)) -> dict:
         from . import albums
         return _album_call(lambda: {"id": albums.create(db, settings, user, body.name, body.hashes, body.shared)})
+
+    @app.post("/api/albums/files")
+    def albums_files(body: AlbumFiles, user: User = Depends(auth)) -> dict:
+        """Photos shared from another app (LINE ...) into a new or existing album, by the file hashes the
+        phone sent; the ones not filed yet go in when they are."""
+        from . import albums as al
+        return _album_call(lambda: al.add_files(db, settings, user, body.file_hashes, body.album_id, body.name, body.shared))
 
     # ---- pinned albums (each person's, kept on the Synology so every phone of theirs has them) ----------
     @app.get("/api/albums/pins")

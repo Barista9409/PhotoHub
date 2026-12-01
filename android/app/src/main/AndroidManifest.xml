@@ -59,6 +59,7 @@
         <activity
             android:name=".ExternalViewerActivity"
             android:exported="true"
+            android:label="PhotoHubで見る"
             android:theme="@style/Theme.PhotoHub">
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
@@ -82,6 +83,27 @@
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="video/*" />
+            </intent-filter>
+        </activity>
+
+        <!-- LINE などの「共有」から：写真を Synology に送ってアルバムにする -->
+        <activity
+            android:name=".ShareToAlbumActivity"
+            android:exported="true"
+            android:label="PhotoHubのアルバムへ"
+            android:theme="@style/Theme.PhotoHub"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="video/*" />
             </intent-filter>

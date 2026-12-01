@@ -484,3 +484,27 @@ def test_aliases_link_the_drive_original_to_the_synology_copy(settings, db, chie
     assert r["items"] == [[hashlib.sha256(img).hexdigest(), m.content_hash]]
     # asked again with the last answer: nothing new to send
     assert c.get(f"/api/aliases?after={r['last']}", headers=h).json()["items"] == []
+
+
+def test_photos_shared_from_another_app_go_into_an_album(settings, db, chie):
+    """LINE → 共有 → PhotoHub: the phone sends the photos and asks for an album; the ones the Synology has
+    not filed yet go in as soon as it has."""
+    from photohub.albums import add_waiting
+    from photohub.db import Album, AlbumItem
+    u, h, c = chie
+    a, b = make_image(51), make_image(52)
+    _up(c, h, a, "line_a.jpg")
+    process_incoming(db, settings, apply=True)            # a is filed already, b not yet
+    _up(c, h, b, "line_b.jpg")
+    fa, fb = hashlib.sha256(a).hexdigest(), hashlib.sha256(b).hexdigest()
+    r = c.post("/api/albums/files", json={"file_hashes": [fa, fb], "name": "LINE 12月"}, headers=h).json()
+    assert r["added"] == 1 and r["waiting"] == 1
+    process_incoming(db, settings, apply=True)
+    assert add_waiting(db, settings) == 1
+    with db.session() as s:
+        al = s.get(Album, r["album_id"])
+        assert al.name == "LINE 12月" and al.owner_id == u.id
+        assert len(list(s.execute(select(AlbumItem).where(AlbumItem.album_id == al.id)).scalars())) == 2
+    # into an existing album too
+    r2 = c.post("/api/albums/files", json={"file_hashes": [fa], "album_id": r["album_id"]}, headers=h).json()
+    assert r2["album_id"] == r["album_id"] and r2["waiting"] == 0
