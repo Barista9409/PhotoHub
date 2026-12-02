@@ -79,7 +79,7 @@ class ShareToAlbumActivity : ComponentActivity() {
                     lifecycleScope.launch {
                         val n = withContext(Dispatchers.IO) { ShareUpload.enqueue(app, uris, albumId, name.trim(), shared) { u -> nameOf(u) } }
                         Toast.makeText(this@ShareToAlbumActivity,
-                            if (n == 0) "写真を読み込めませんでした" else "$n 枚を Synology に送ります。届いたらアルバムに入ります（数分）",
+                            if (n == 0) "写真を読み込めませんでした" else "$n 枚を Synology に送ります。届いたらアルバムに入ります（数分）。進み具合は 設定 →「同期設定」で見られます",
                             Toast.LENGTH_LONG).show()
                         finish()
                     }

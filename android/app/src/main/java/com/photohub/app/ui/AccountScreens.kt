@@ -247,6 +247,7 @@ fun AccountHub(open: (Dest) -> Unit, onLoggedOut: () -> Unit) {
         // (away from home, its folders); "sync now" with the last result at the top, the most used row
         CollapsibleGroup("sync", "同期設定", "送り先・通信・電池・外出先", openByDefault = true) {
             if (live.running) BackupProgress(live) else RunNowRow()
+            ShareJobRows()
             GroupDivider()
             SwitchRow(Icons.Default.Dns, "Synologyに保存",
                 if (cur.backupNas) "撮った写真を数分で送ります" else "オフ：見るだけ（送りません）", cur.backupNas) {
@@ -563,6 +564,32 @@ fun WhatsNewDialog(onDismiss: () -> Unit) {
         text = { androidx.compose.foundation.lazy.LazyColumn(Modifier.heightIn(max = 420.dp)) {
             item { Text(BuildConfig.RELEASE_NOTES.ifBlank { "（変更点の記載はありません）" }, style = MaterialTheme.typography.bodyMedium) } } },
         confirmButton = { TextButton(onDismiss) { Text("OK") } })
+}
+
+/** 「共有」 from LINE etc.: each share and where it is (sending n / m, waiting for the Synology, in the album). */
+@Composable
+fun ShareJobRows() {
+    val ctx = LocalContext.current
+    var jobs by remember { mutableStateOf(com.photohub.app.data.ShareUpload.jobs(ctx)) }
+    LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(2_000); jobs = com.photohub.app.data.ShareUpload.jobs(ctx) } }
+    jobs.forEach { e ->
+        val j = e.job
+        GroupDivider()
+        Column(Modifier.fillMaxWidth().padding(16.dp, 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("共有から：「${j.name.ifBlank { "アルバム" }}」${j.files.size} 枚", style = MaterialTheme.typography.bodyLarge)
+            if (!j.done && j.sent.size < j.files.size && j.files.isNotEmpty())
+                androidx.compose.material3.LinearProgressIndicator({ j.sent.size.toFloat() / j.files.size }, Modifier.fillMaxWidth())
+            Text(j.status, style = MaterialTheme.typography.bodySmall,
+                color = if (j.done) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+            if (j.error.isNotBlank()) Text(j.error, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (!j.done) TextButton({ com.photohub.app.data.ShareUpload.start(ctx, e.folder) }) { Text("今すぐやり直す") }
+                TextButton({ com.photohub.app.data.ShareUpload.remove(e.folder); jobs = com.photohub.app.data.ShareUpload.jobs(ctx) }) {
+                    Text(if (j.done) "表示を消す" else "取り消す")
+                }
+            }
+        }
+    }
 }
 
 /** 同期設定 → 送るフォルダ: each phone folder sent on its own or not (カメラ and スクリーンショット apart). */
