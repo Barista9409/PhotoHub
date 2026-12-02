@@ -184,6 +184,14 @@ data class GeoPoint(val itemKey: String, val hash: String?, val localUri: String
 interface MediaDao {
     @Transaction   // big lists: one consistent snapshot, never a half-changed read
     @Query("SELECT * FROM ($MY_SELECT) ORDER BY takenAt DESC")
+    suspend fun timelineNow(): List<TimelineItem>
+
+    @Transaction
+    @Query("$REMOTE_PART WHERE r.space IN ('shared', 'family', 'minefam', 'granted') ORDER BY r.takenAt DESC")
+    suspend fun sharedSpaceNow(): List<TimelineItem>
+
+    @Transaction
+    @Query("SELECT * FROM ($MY_SELECT) ORDER BY takenAt DESC")
     fun timeline(): Flow<List<TimelineItem>>
 
     @Transaction   // big lists: one consistent snapshot, never a half-changed read
@@ -224,6 +232,15 @@ interface MediaDao {
               FROM album a LEFT JOIN album_media am ON am.albumId = a.id LEFT JOIN remote_media r ON r.hash = am.hash
               GROUP BY a.id ORDER BY a.name""")
     fun albums(): Flow<List<AlbumWithCount>>
+
+    @Query("""SELECT a.id AS id, a.name AS name, a.origin AS origin, COUNT(r.hash) AS count, a.shared AS shared,
+              MAX(r.takenAt) AS latest,
+              (SELECT am2.hash FROM album_media am2 JOIN remote_media r2 ON r2.hash = am2.hash
+               WHERE am2.albumId = a.id ORDER BY r2.takenAt DESC LIMIT 1) AS coverHash
+              FROM album a LEFT JOIN album_media am ON am.albumId = a.id LEFT JOIN remote_media r ON r.hash = am.hash
+              GROUP BY a.id ORDER BY a.name""")
+    suspend fun albumsNow(): List<AlbumWithCount>
+
 
     /** The photos of some albums, newest first (to tell overlapping albums apart and pick distinct covers). */
     @Query("""SELECT am.albumId AS albumId, am.hash AS hash FROM album_media am JOIN remote_media r ON r.hash = am.hash
@@ -286,6 +303,9 @@ interface MediaDao {
     @Query("DELETE FROM album_media WHERE albumId NOT IN (SELECT id FROM album) OR hash NOT IN (SELECT hash FROM remote_media)")
     suspend fun pruneAlbumLinks()
 
+    @Query("DELETE FROM album_media WHERE albumId NOT IN (SELECT id FROM album)")
+    suspend fun pruneGoneAlbumLinks()
+
     @Query("DELETE FROM remote_alias")
     suspend fun clearAliases()
 
@@ -307,7 +327,8 @@ interface MediaDao {
         deletes.chunked(500).forEach { deleteRemote(it) }
         upsertRemote(upserts)
         insertAlbumLinks(links)
-        pruneAlbumLinks()
+        // links of deleted photos went with them (clearAlbumLinks above); only an album that is gone leaves some
+        if (albums != null) pruneGoneAlbumLinks()
     }
 
     // --- phone folders (shown as "このスマホのフォルダ" and sent to the NAS as albums) ---

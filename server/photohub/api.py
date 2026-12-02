@@ -178,6 +178,26 @@ def create_app(settings: Settings, db: Database) -> FastAPI:
     def album_visible(user: User):  # noqa: ANN202
         return (Album.owner_id.is_(None)) | (Album.owner_id == user.id)
 
+    @app.middleware("http")
+    async def record_server_errors(request: Request, call_next):  # noqa: ANN001, ANN202
+        """A failure inside the Synology (HTTP 500) goes into the error record with its reason, so it shows in
+        the app's エラーの記録 next to the phones' own (otherwise only the container log has it)."""
+        try:
+            return await call_next(request)
+        except Exception as e:
+            import re as _re
+            import traceback
+            from . import applog
+            path = _re.sub(r"/\d+", "/n", request.url.path)
+            where = "".join(traceback.format_exception(type(e), e, e.__traceback__)[-3:])
+            try:
+                applog.store(settings, "Synology", "サーバー", os.environ.get("PHOTOHUB_BUILD", "dev"),
+                             [{"at": int(__import__("time").time() * 1000), "kind": "error",
+                               "name": f"Synologyの中で失敗 {path}", "msg": f"{type(e).__name__}: {e}\n{where}"[:1500]}])
+            except Exception:  # noqa: BLE001
+                pass
+            raise
+
     @app.get("/api/health")
     def health() -> dict:
         # "app" lets the phone recognise a PhotoHub server when it looks around the home network

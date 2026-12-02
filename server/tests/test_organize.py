@@ -313,3 +313,13 @@ def test_family_album_follows_its_own_album(settings, db):
     r = c.post(f"/api/albums/{b1}/family", headers=h).json()
     assert r["removed"] == 1
     assert fam() == [("まとめ", 2), ("北陸", 4)]
+
+
+def test_server_failures_go_into_the_error_record(settings, db, monkeypatch):
+    from photohub import applog, organize
+    reo, tr = add_user(db, settings, "reo")
+    monkeypatch.setattr(organize, "duplicate_files", lambda *a, **k: 1 / 0)
+    c = TestClient(create_app(settings, db), raise_server_exceptions=False)
+    assert c.get("/api/duplicates", headers={"Authorization": f"Bearer {tr}"}).status_code == 500
+    errs = applog.summary(settings)["errors"]
+    assert errs[0]["what"] == "Synologyの中で失敗 /api/duplicates" and "ZeroDivisionError" in errs[0]["sample"]

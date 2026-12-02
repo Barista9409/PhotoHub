@@ -11,6 +11,12 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.mapLatest
+import kotlinx.coroutines.flow.transform
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
@@ -36,18 +42,49 @@ class Lists(ctx: Context, db: AppDb, scope: CoroutineScope) {
         val t0 = System.currentTimeMillis()
         cache.read()?.let { AppLog.time("写真一覧（保存分を読む）", System.currentTimeMillis() - t0); emit(it) }
         var first = true
-        emitAll(dao.timeline().calm().onEach {
+        emitAll(db.watch("remote_media", "local_media", "drive_file", "remote_alias") {
+            AppLog.timed("写真一覧（読み直し）") { dao.timelineNow() }
+        }.onEach {
             if (first) { first = false; AppLog.time("写真一覧（データベース・${it.size / 1000}千件台）", System.currentTimeMillis() - t0) }
             cache.write(it)
         })
     }.distinctUntilChanged().keepGoing().flowOn(Dispatchers.IO).stateIn(scope, SharingStarted.Eagerly, null)
-    val shared: StateFlow<List<TimelineItem>?> = dao.sharedSpace().calm().stateIn(scope, SharingStarted.Eagerly, null)
+    val shared: StateFlow<List<TimelineItem>?> = db.watch("remote_media", "local_media", "drive_file", "remote_alias") { dao.sharedSpaceNow() }
+        .stateIn(scope, SharingStarted.Eagerly, null)
     val sharedFolders: StateFlow<List<FolderOf>?> = dao.sharedFolders().calm().stateIn(scope, SharingStarted.Eagerly, null)
-    val albums: StateFlow<List<AlbumWithCount>?> = dao.albums().calm().stateIn(scope, SharingStarted.Eagerly, null)
+    val albums: StateFlow<List<AlbumWithCount>?> = db.watch("album", "album_media", "remote_media") { dao.albumsNow() }
+        .stateIn(scope, SharingStarted.Eagerly, null)
 
     /** Another person signs in: forget the saved list. */
     fun clearCache() = cache.clear()
 }
+
+/**
+ * Writing to the database (sync, backup, hashing) - while it runs, the big lists are not read again after
+ * every page: each read of ~90,000 rows waits for the writes and makes them wait (it once took minutes).
+ */
+object DbBusy {
+    private val n = java.util.concurrent.atomic.AtomicInteger(0)
+    val busy = kotlinx.coroutines.flow.MutableStateFlow(false)
+    suspend fun <T> during(block: suspend () -> T): T {
+        busy.value = n.incrementAndGet() > 0
+        try { return block() } finally { busy.value = n.decrementAndGet() > 0 }
+    }
+}
+
+/**
+ * A list read again when its tables change - once at the start, then at most every 2 seconds, and while
+ * the database is busy writing, only every 30 seconds (and once more when it is done). Only the reads
+ * that are shown are made (the change notices in between are merged).
+ */
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class, kotlinx.coroutines.FlowPreview::class)
+fun <T> com.photohub.app.data.db.AppDb.watch(vararg tables: String, read: suspend () -> T): Flow<T> =
+    kotlinx.coroutines.flow.merge(invalidationTracker.createFlow(*tables), DbBusy.busy.drop(1).filter { !it })
+        .conflate()
+        .transform { emit(Unit); delay(if (DbBusy.busy.value) 30_000L else 2_000L) }   // at most this often
+        .mapLatest { read() }
+        .distinctUntilChanged()
+        .keepGoing()
 
 /**
  * The first list at once, later ones at most about once a second: while a sync writes thousands of

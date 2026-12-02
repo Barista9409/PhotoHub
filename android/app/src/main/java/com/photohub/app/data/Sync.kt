@@ -162,12 +162,12 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
         if (!manual && !app.net.isHomeLan()) return androidx.work.ListenableWorker.Result.success()
         return try {
             app.indexer.scan()
-            app.indexer.hashPending(limit = if (light) 100 else if (manual) 500 else 5000, isStopped = { isStopped })
+            DbBusy.during { app.indexer.hashPending(limit = if (light) 100 else if (manual) 500 else 5000, isStopped = { isStopped }) }
             // one mobile-data setting for everything (send, receive, Google Drive)
             val limited = app.net.isMetered() && !app.prefs.current().backupOnMobile
             if (limited && !manual) return androidx.work.ListenableWorker.Result.success()
             val t0 = System.currentTimeMillis()
-            val r = SyncEngine(app).run(progress = { setProgress(workDataOf("msg" to it)) }, isStopped = { isStopped }, listOnly = limited, light = light)
+            val r = DbBusy.during { SyncEngine(app).run(progress = { setProgress(workDataOf("msg" to it)) }, isStopped = { isStopped }, listOnly = limited, light = light) }
             AppLog.time(if (light) "同期（開いたとき）" else "同期", System.currentTimeMillis() - t0)
             if (r.message != "更新しました") AppLog.error("同期: ${r.message}")
             // the phone's record goes to the Synology (「動作の記録」)

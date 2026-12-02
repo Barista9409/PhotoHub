@@ -136,7 +136,8 @@ private fun asText(d: LogSummary): String = buildString {
     append("\n[止まった]\n")
     d.stops.forEach { append("- ${it.count}回 v${it.version} ${it.what}\n${it.sample.lines().take(12).joinToString("\n") { l -> "    $l" }}\n") }
     append("\n[失敗]\n")
-    d.errors.forEach { append("- ${it.count}回 ${it.what}\n") }
+    // with what it said last time (the reason: HTTP code, quota, time-out ...)
+    d.errors.forEach { append("- ${it.count}回 ${it.what}" + it.sample.lines().firstOrNull()?.takeIf { s -> s.isNotBlank() }?.let { s -> "\n    ${s.take(160)}" }.orEmpty() + "\n") }
     append("\n[時間]\n")
     d.timing.forEach { append("- ${it.name}: 中央${it.median}ms p95 ${it.p95}ms 最大${it.max}ms (${it.count}回)\n") }
 }

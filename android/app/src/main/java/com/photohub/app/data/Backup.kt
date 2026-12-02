@@ -332,6 +332,8 @@ class BackupEngine(private val app: PhotoHubApp) {
         val toUpload = local.filter { it.fileHash!! in keep && it.fileHash !in inDrive }
         var sent = 0
         val label = "Googleドライブへ送信中"
+        var failedInARow = 0
+        var stopReason: String? = null
         for ((i, m) in toUpload.withIndex()) {
             if (isStopped() || stopRequested.get() || !app.prefs.current().backupDrive) break
             progress(BackupStep(BackupStep.DRIVE, label, i, toUpload.size))
@@ -340,7 +342,28 @@ class BackupEngine(private val app: PhotoHubApp) {
                 inDrive[m.fileHash!!] = f
                 app.db.media().upsertDrive(listOf(f))
                 sent++
-            } catch (e: Exception) { AppLog.error("ドライブへの保存", e) /* next run */ }
+                failedInARow = 0
+            } catch (e: Exception) {
+                val msg = e.message.orEmpty()
+                // the same reason for every photo (full, not allowed, signed out): stop instead of trying each one
+                val reason = when {
+                    "storageQuotaExceeded" in msg || "quota" in msg.lowercase() -> "Googleドライブの容量がいっぱいです"
+                    "HTTP 401" in msg -> "Googleドライブに再接続してください"
+                    "HTTP 403" in msg -> "Googleドライブに断られました（${msg.take(120)}）"
+                    else -> null
+                }
+                failedInARow++
+                if (reason != null || failedInARow >= 5) {
+                    stopReason = reason ?: "Googleドライブに送れません（${msg.take(120)}）"
+                    AppLog.error("ドライブへの保存", e, msg = "$stopReason / ${msg.take(300)}")
+                    break
+                }
+                AppLog.error("ドライブへの保存", e)   // one photo: tried again on the next run
+            }
+        }
+        if (stopReason != null) {
+            progress(BackupStep(BackupStep.DRIVE, label, toUpload.size, toUpload.size, finished = true))
+            return DriveOut(sent, 0, error = stopReason)
         }
         // tidy: outside the window AND safely on the Synology
         var removed = 0
@@ -396,7 +419,7 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
         return try {
             var lastNotify = 0L
             val running = java.util.concurrent.ConcurrentHashMap<String, BackupStep>()
-            val r = BackupEngine(app).run(progress = { st ->
+            val r = DbBusy.during { BackupEngine(app).run(progress = { st ->
                 if (st.finished) running.remove(st.phase) else running[st.phase] = st
                 val active = BackupStep.ORDER.mapNotNull { running[it] }
                 val data = mutableMapOf<String, Any?>("active" to active.joinToString(",") { it.phase },
@@ -408,7 +431,7 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
                     lastNotify = now
                     try { setForeground(foregroundInfo(applicationContext, active)) } catch (_: Exception) {}
                 }
-            }) { isStopped }
+            }) { isStopped } }
             val parts = buildList {
                 add("スマホの写真 ${r.checked} 枚")
                 if (r.alreadyOnNas > 0) add("Synologyに保存済み ${r.alreadyOnNas} 枚")
