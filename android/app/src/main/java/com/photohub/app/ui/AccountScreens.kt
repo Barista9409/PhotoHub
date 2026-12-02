@@ -576,8 +576,8 @@ fun ShareJobRows() {
         val j = e.job
         GroupDivider()
         Column(Modifier.fillMaxWidth().padding(16.dp, 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("共有から：「${j.name.ifBlank { "アルバム" }}」${j.files.size} 枚", style = MaterialTheme.typography.bodyLarge)
-            if (!j.done && j.sent.size < j.files.size && j.files.isNotEmpty())
+            Text("共有から：「${j.name.ifBlank { "アルバム" }}」${j.count} 枚", style = MaterialTheme.typography.bodyLarge)
+            if (!j.inGallery && !j.done && j.sent.size < j.files.size && j.files.isNotEmpty())
                 androidx.compose.material3.LinearProgressIndicator({ j.sent.size.toFloat() / j.files.size }, Modifier.fillMaxWidth())
             Text(j.status, style = MaterialTheme.typography.bodySmall,
                 color = if (j.done) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
@@ -585,7 +585,7 @@ fun ShareJobRows() {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (!j.done) TextButton({ com.photohub.app.data.ShareUpload.start(ctx, e.folder) }) { Text("今すぐやり直す") }
                 TextButton({ com.photohub.app.data.ShareUpload.remove(e.folder); jobs = com.photohub.app.data.ShareUpload.jobs(ctx) }) {
-                    Text(if (j.done) "表示を消す" else "取り消す")
+                    Text(if (j.done || j.inGallery) "表示を消す" else "取り消す")
                 }
             }
         }

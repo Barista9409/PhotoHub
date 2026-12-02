@@ -323,3 +323,6 @@ def test_server_failures_go_into_the_error_record(settings, db, monkeypatch):
     assert c.get("/api/duplicates", headers={"Authorization": f"Bearer {tr}"}).status_code == 500
     errs = applog.summary(settings)["errors"]
     assert errs[0]["what"] == "Synologyの中で失敗 /api/duplicates" and "ZeroDivisionError" in errs[0]["sample"]
+    # each time it happened, with the whole message
+    d = c.get("/api/logs/detail", params={"what": errs[0]["what"]}, headers={"Authorization": f"Bearer {tr}"}).json()["items"]
+    assert len(d) == 1 and "ZeroDivisionError" in d[0]["msg"] and d[0]["device"] == "Synology・サーバー"

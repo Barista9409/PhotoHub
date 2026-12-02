@@ -54,7 +54,8 @@ def _records(settings: Settings, days: int, user: str | None):
                 r = json.loads(line)
             except ValueError:
                 continue
-            if r.get("at", 0) >= since and (user is None or r.get("user") == user):
+            # the Synology's own failures (user "Synology") are everyone's: they affect every phone
+            if r.get("at", 0) >= since and (user is None or r.get("user") in (user, "Synology")):
                 yield r
 
 
@@ -106,3 +107,19 @@ def summary(settings: Settings, days: int = 7, user: str | None = None) -> dict:
         "timing": timing,
         "recent": sorted(recent, key=lambda x: -x["at"])[:30],
     }
+
+
+def detail(settings: Settings, what: str, days: int = 7, user: str | None = None, limit: int = 50) -> list[dict]:
+    """The occurrences of one item of the summary (an error by its name, a stop by where it happened),
+    newest first, each with its own message: which phone, which version, what it said."""
+    out = []
+    for r in _records(settings, days, user):
+        kind = r.get("kind")
+        if kind not in ("crash", "error"):
+            continue
+        key = _where(r.get("msg") or r.get("name") or "") if kind == "crash" else r.get("name") or "?"
+        if key != what:
+            continue
+        out.append({"at": r["at"], "kind": kind, "device": f"{r.get('user')}・{r.get('device')}", "version": r.get("v"),
+                    "msg": (r.get("msg") or "")[:4000]})
+    return sorted(out, key=lambda x: -x["at"])[:limit]

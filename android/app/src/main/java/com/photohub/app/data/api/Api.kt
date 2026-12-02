@@ -89,6 +89,12 @@ data class LogDevice(val device: String, val version: String? = null, val last: 
 data class LogGroup(val what: String, val count: Int = 0, val last: Long = 0, val version: String? = null, val sample: String = "")
 
 @Serializable
+data class LogDetail(val at: Long = 0, val kind: String = "", val device: String = "", val version: String? = null, val msg: String = "")
+
+@Serializable
+data class LogDetails(val items: List<LogDetail> = emptyList())
+
+@Serializable
 data class LogTiming(val name: String, val count: Int = 0, val median: Long = 0, val p95: Long = 0, val max: Long = 0)
 
 @Serializable
@@ -370,6 +376,7 @@ interface PhotoHubApi {
     @GET("api/aliases") suspend fun aliases(@Query("after") after: Long = 0): AliasList
     @POST("api/logs") suspend fun logs(@Body body: LogBatch): Map<String, Int>
     @GET("api/logs/summary") suspend fun logSummary(@Query("days") days: Int = 7): LogSummary
+    @GET("api/logs/detail") suspend fun logDetail(@Query("what") what: String, @Query("days") days: Int = 7): LogDetails
     @POST("api/thumbs") suspend fun thumbs(@Body body: HashesBody): ResponseBody
     @GET("api/similar") suspend fun similar(@Query("status") status: String = "open"): List<SimilarGroup>
     @POST("api/similar/resolve-all") suspend fun resolveAll(): BulkStatus

@@ -996,6 +996,12 @@ def create_app(settings: Settings, db: Database) -> FastAPI:
         from . import applog
         return applog.summary(settings, max(1, min(days, 14)), None if user.is_admin else user.name)
 
+    @app.get("/api/logs/detail")
+    def logs_detail(what: str, days: int = 7, user: User = Depends(auth)) -> dict:
+        """One item of the record, every time it happened (newest first) with its whole message."""
+        from . import applog
+        return {"items": applog.detail(settings, what, max(1, min(days, 14)), None if user.is_admin else user.name)}
+
     @app.get("/api/aliases")
     def aliases(after: int = 0, user: User = Depends(auth)) -> dict:
         """Other files that turned out to be the same photo as one on the Synology (e.g. the phone's

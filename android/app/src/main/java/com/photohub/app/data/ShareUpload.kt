@@ -37,7 +37,11 @@ object ShareUpload {
                    /** what it is doing now, for 設定 →「共有から送った写真」 */
                    val status: String = "送る準備をしています", val error: String = "",
                    val hashes: List<String> = emptyList(), val inAlbum: Int = 0, val waiting: Int = -1,
-                   val createdAt: Long = System.currentTimeMillis(), val done: Boolean = false, val checks: Int = 0)
+                   val createdAt: Long = System.currentTimeMillis(), val done: Boolean = false, val checks: Int = 0,
+                   /** saved in the phone's pictures (Pictures/PhotoHub): the usual backup sends them */
+                   val inGallery: Boolean = false, val mediaIds: List<Long> = emptyList()) {
+        val count get() = if (inGallery) mediaIds.size else files.size
+    }
 
     data class Entry(val folder: File, val job: Job)
 
@@ -63,25 +67,52 @@ object ShareUpload {
 
     fun dir(ctx: Context) = File(ctx.filesDir, "share").apply { mkdirs() }
 
-    /** Copies the files and starts the worker; returns how many could be read. */
+    /**
+     * Saves the photos in the phone's pictures (Pictures/PhotoHub, videos in Movies/PhotoHub) - they show in
+     * マイフォト at once and the usual backup sends them (even if that folder is not sent on its own) - and starts
+     * the worker that asks the Synology for the album. Returns how many could be saved.
+     */
     fun enqueue(ctx: Context, uris: List<Uri>, albumId: Long?, name: String, shared: Boolean, nameOf: (Uri) -> String?): Int {
         val id = UUID.randomUUID().toString()
         val folder = File(dir(ctx), id).apply { mkdirs() }
-        val files = mutableListOf<String>(); val names = mutableListOf<String>()
+        val ids = mutableListOf<Long>(); val hashes = mutableListOf<String>(); val names = mutableListOf<String>()
+        val cr = ctx.contentResolver
         uris.forEachIndexed { i, u ->
             try {
-                val mime = ctx.contentResolver.getType(u)
-                val ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime ?: "") ?: "jpg"
+                val mime = cr.getType(u) ?: "image/jpeg"
+                val video = mime.startsWith("video")
+                val ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime) ?: if (video) "mp4" else "jpg"
                 val nm = nameOf(u)?.takeIf { it.contains('.') } ?: "shared_${System.currentTimeMillis()}_$i.$ext"
-                val f = File(folder, "$i-$nm")
-                ctx.contentResolver.openInputStream(u)?.use { inp -> f.outputStream().use { inp.copyTo(it) } } ?: return@forEachIndexed
-                files += f.absolutePath; names += nm
-            } catch (e: Exception) { AppLog.error("共有された写真の読み込み", e) }
+                val values = android.content.ContentValues().apply {
+                    put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, nm)
+                    put(android.provider.MediaStore.MediaColumns.MIME_TYPE, mime)
+                    put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, if (video) "Movies/PhotoHub/" else "Pictures/PhotoHub/")
+                    put(android.provider.MediaStore.MediaColumns.IS_PENDING, 1)
+                }
+                val collection = if (video) android.provider.MediaStore.Video.Media.getContentUri(android.provider.MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                                 else android.provider.MediaStore.Images.Media.getContentUri(android.provider.MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                val dest = cr.insert(collection, values) ?: return@forEachIndexed
+                val md = MessageDigest.getInstance("SHA-256")
+                val ok = cr.openInputStream(u)?.use { inp -> cr.openOutputStream(dest)?.use { out ->
+                    val buf = ByteArray(1 shl 16)
+                    while (true) { val n = inp.read(buf); if (n < 0) break; md.update(buf, 0, n); out.write(buf, 0, n) }
+                    true
+                } } ?: false
+                if (!ok) { cr.delete(dest, null, null); return@forEachIndexed }
+                cr.update(dest, android.content.ContentValues().apply { put(android.provider.MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+                ids += android.content.ContentUris.parseId(dest)
+                hashes += md.digest().joinToString("") { "%02x".format(it) }
+                names += nm
+            } catch (e: Exception) { AppLog.error("共有された写真の保存", e) }
         }
-        if (files.isEmpty()) { folder.deleteRecursively(); return 0 }
-        File(folder, "job.json").writeText(json.encodeToString(Job(files, names, albumId, name, shared)))
+        if (ids.isEmpty()) { folder.deleteRecursively(); return 0 }
+        write(folder, Job(emptyList(), names, albumId, name, shared, hashes = hashes, inGallery = true, mediaIds = ids,
+            status = "スマホに保存しました。Synologyへ送っています"))
+        // the usual backup sends them (also when Pictures/PhotoHub is a folder that is not sent on its own)
+        BackupChoice.sendAnyway(ctx, ids)
+        BackupWorker.runNow(ctx)
         start(ctx, folder)
-        return files.size
+        return ids.size
     }
 
     fun read(folder: File): Job = json.decodeFromString(File(folder, "job.json").readText())
@@ -112,7 +143,7 @@ class ShareUploadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorke
         if (token.isBlank()) return fail("待っています", "ログインしていません。PhotoHub を開いてログインしてください")
         val base = app.net.baseUrl() ?: return fail("Synologyにつながるのを待っています", "Synologyにつながりません（家のWi-Fiか、外ではTailscaleを確かめてください）")
         val client = app.net.client(token).newBuilder().readTimeout(10, TimeUnit.MINUTES).writeTimeout(10, TimeUnit.MINUTES).build()
-        if (!job.done && job.sent.size < job.files.size) {
+        if (!job.inGallery && !job.done && job.sent.size < job.files.size) {
             val hashes = job.hashes.toMutableList()
             for ((i, path) in job.files.withIndex()) {
                 val f = File(path)
@@ -135,7 +166,7 @@ class ShareUploadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorke
             }
             job = save(folder, job.copy(hashes = hashes))
         }
-        // the album: made / added to now; the photos the Synology has not filed yet go in when it has (about 5 min)
+        // the album: made / added to now; the photos the Synology has not got / filed yet go in when it has
         val r = try {
             app.net.api()!!.albumFiles(com.photohub.app.data.api.AlbumFilesBody(job.hashes.filter { it.isNotEmpty() }, job.albumId, job.name, job.shared))
         } catch (e: retrofit2.HttpException) {
@@ -149,7 +180,9 @@ class ShareUploadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorke
         job = save(folder, job.copy(albumId = albumId, waiting = waiting, inAlbum = total - waiting, error = "", checks = job.checks + 1,
             done = waiting == 0,
             status = if (waiting == 0) "「$label」に $total 枚入りました"
-                     else "送りました。Synologyが整理しています（${total - waiting} / $total 枚がアルバムに入りました）"))
+                     else if (job.inGallery && app.net.isMetered() && !app.prefs.current().backupOnMobile)
+                         "スマホに保存しました。Wi-Fi につながったら Synology へ送ります（${total - waiting} / $total 枚がアルバムに入りました）"
+                     else "Synologyへ送って整理しています（${total - waiting} / $total 枚がアルバムに入りました）"))
         SyncWorker.runNow(app, light = true)
         if (waiting == 0) {
             Updater.notify(app, "「$label」に $total 枚入りました", "PhotoHub で見られます",
@@ -157,7 +190,7 @@ class ShareUploadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorke
             return Result.success()
         }
         // check again in a few minutes (the Synology files new photos every 5 minutes)
-        if (job.checks < 20) ShareUpload.start(app, folder, delayMinutes = 3)
+        if (job.checks < 60) ShareUpload.start(app, folder, delayMinutes = 3)
         else save(folder, job.copy(status = "Synologyの整理が終わっていません", error = "Synology の「取り込み」が止まっていないか、管理者に確かめてください"))
         return Result.success()
     }

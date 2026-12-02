@@ -21,6 +21,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -44,6 +48,8 @@ fun LogScreen() {
     var refresh by remember { mutableIntStateOf(0) }
     var data by remember { mutableStateOf<LogSummary?>(null) }
     var msg by remember { mutableStateOf<String?>("読み込み中…") }
+    var open by remember { mutableStateOf<String?>(null) }   // the item whose every occurrence is shown
+    open?.let { w -> LogDetailDialog(w) { open = null } }
     LaunchedEffect(refresh) {
         val api = app.net.api()
         if (api == null) { msg = "Synologyにつながると表示されます"; return@LaunchedEffect }
@@ -100,12 +106,13 @@ fun LogScreen() {
         SectionTitle("止まった（${d.stops.sumOf { it.count }} 回）")
         Group {
             if (d.stops.isEmpty()) Text("ありません", Modifier.padding(16.dp))
-            d.stops.forEach { g -> Line("${g.count} 回・${when_(g.last)}・v${g.version ?: "?"}", g.what) }
+            d.stops.forEach { g -> Line("${g.count} 回・${when_(g.last)}・v${g.version ?: "?"}", g.what) { open = g.what } }
         }
         SectionTitle("うまくいかなかった処理")
         Group {
             if (d.errors.isEmpty()) Text("ありません", Modifier.padding(16.dp))
-            d.errors.forEach { g -> Line(g.what, "${g.count} 回・最後 ${when_(g.last)}") }
+            d.errors.forEach { g -> Line(g.what, "${g.count} 回・最後 ${when_(g.last)}" +
+                g.sample.lines().firstOrNull()?.takeIf { it.isNotBlank() }?.let { "\n${it.take(120)}" }.orEmpty()) { open = g.what } }
         }
         SectionTitle("かかった時間（遅い順）")
         Group {
@@ -118,11 +125,62 @@ fun LogScreen() {
 }
 
 @Composable
-private fun Line(title: String, sub: String) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-        Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-        Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+private fun Line(title: String, sub: String, onClick: (() -> Unit)? = null) {
+    Row(Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+        .padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+            Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (onClick != null) androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Default.ChevronRight, "くわしく",
+            tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
+}
+
+/** One item of the record: every time it happened, which phone, which version, and the whole message. */
+@Composable
+private fun LogDetailDialog(what: String, onDismiss: () -> Unit) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val app = ctx.applicationContext as com.photohub.app.PhotoHubApp
+    var items by remember { mutableStateOf<List<com.photohub.app.data.api.LogDetail>?>(null) }
+    var err by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(what) {
+        items = try { app.net.api()?.logDetail(what)?.items ?: emptyList() } catch (e: retrofit2.HttpException) {
+            err = if (e.code() == 404) "Synology側が古い版です（新しい版に入れ替わると見られます）" else "読み込めませんでした（HTTP ${e.code()}）"; emptyList()
+        } catch (e: Exception) { err = "Synologyにつながりません"; emptyList() }
+    }
+    androidx.compose.material3.AlertDialog(onDismissRequest = onDismiss,
+        title = { Text(what, style = MaterialTheme.typography.titleMedium) },
+        text = {
+            val list = items
+            when {
+                list == null -> Text("読み込み中…")
+                err != null -> Text(err!!)
+                list.isEmpty() -> Text("記録がありません")
+                else -> androidx.compose.foundation.lazy.LazyColumn(Modifier.heightIn(max = 480.dp)) {
+                    items(list.size) { i ->
+                        val it = list[i]
+                        Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+                            Text("${when_(it.at)}・${it.device}・v${it.version ?: "?"}", style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary)
+                            androidx.compose.foundation.text.selection.SelectionContainer {
+                                Text(it.msg.ifBlank { "（くわしい内容は記録されていません）" }, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                        if (i < list.size - 1) androidx.compose.material3.HorizontalDivider()
+                    }
+                }
+            }
+        },
+        confirmButton = { androidx.compose.material3.TextButton(onDismiss) { Text("閉じる") } },
+        dismissButton = {
+            if (!items.isNullOrEmpty()) androidx.compose.material3.TextButton({
+                val text = "PhotoHub エラーの記録：$what\n\n" + items!!.joinToString("\n\n") { "${when_(it.at)}・${it.device}・v${it.version ?: "?"}\n${it.msg}" }
+                val cm = ctx.getSystemService(android.content.ClipboardManager::class.java)
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("PhotoHub", text))
+                android.widget.Toast.makeText(ctx, "コピーしました", android.widget.Toast.LENGTH_SHORT).show()
+            }) { Text("コピー") }
+        })
 }
 
 private fun sec(ms: Long) = if (ms < 1000) "$ms ms" else "%.1f 秒".format(ms / 1000.0)
