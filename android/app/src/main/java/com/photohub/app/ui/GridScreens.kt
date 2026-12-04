@@ -717,7 +717,9 @@ fun AddToAlbumDialog(items: List<TimelineItem>, onDone: (String?) -> Unit) {
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     // newest albums first (the one just made is at the top)
     val albums = (app.lists.albums.collectAsState().value ?: emptyList()).sortedByDescending { it.id }
-    var newName by remember { mutableStateOf("") }
+    // names to start from: when and where the chosen photos were taken (the first one is filled in)
+    val suggestions = remember(items) { suggestAlbumNames(items) }
+    var newName by remember { mutableStateOf(suggestions.firstOrNull() ?: "") }
     var shared by remember { mutableStateOf(false) }
     val hashes = items.mapNotNull { it.hash }
     fun finish(block: suspend () -> String) = scope.launch {
@@ -730,7 +732,12 @@ fun AddToAlbumDialog(items: List<TimelineItem>, onDone: (String?) -> Unit) {
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (hashes.isEmpty()) Text("Synologyにある写真が選ばれていません（スマホにしかない写真は、同期したあとで追加できます）。")
-                OutlinedTextField(newName, { newName = it }, label = { Text("新しいアルバムの名前") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(newName, { newName = it }, label = { Text("新しいアルバムの名前") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    trailingIcon = { if (newName.isNotEmpty()) androidx.compose.material3.IconButton({ newName = "" }) { Icon(Icons.Default.Close, "消す") } })
+                // other ideas: tap one to use it
+                if (suggestions.size > 1) androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(suggestions) { n -> androidx.compose.material3.SuggestionChip({ newName = n }, label = { Text(n, maxLines = 1) }) }
+                }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     androidx.compose.material3.Checkbox(shared, { shared = it })
                     Text("家族で共有するアルバムにする", style = MaterialTheme.typography.bodySmall)
@@ -876,4 +883,35 @@ fun PickForAlbumScreen(albumId: Long, onDone: () -> Unit) {
             if (hashes.isNotEmpty()) onDone()
         }
     })
+}
+
+
+/**
+ * Album names from the photos themselves: the days (「2024年8月10日」「2024年8月10日〜12日」「2024年8月」
+ * 「2024年8月〜9月」) and the town where most were taken (「糸魚川市」), best first.
+ */
+fun suggestAlbumNames(items: List<TimelineItem>): List<String> {
+    if (items.isEmpty()) return emptyList()
+    val days = items.map { java.time.Instant.ofEpochMilli(it.takenAt).atZone(zoneFor(it.tz)).toLocalDate() }.sorted()
+    val a = days.first(); val b = days.last()
+    val whenText = when {
+        a == b -> "${a.year}年${a.monthValue}月${a.dayOfMonth}日"
+        a.year == b.year && a.month == b.month && java.time.temporal.ChronoUnit.DAYS.between(a, b) <= 6 ->
+            "${a.year}年${a.monthValue}月${a.dayOfMonth}日〜${b.dayOfMonth}日"
+        a.year == b.year && a.month == b.month -> "${a.year}年${a.monthValue}月"
+        a.year == b.year -> "${a.year}年${a.monthValue}月〜${b.monthValue}月"
+        else -> "${a.year}年〜${b.year}年"
+    }
+    // 「新潟県 糸魚川市」 -> 糸魚川市; places that cover at least a third of the photos
+    val towns = items.mapNotNull { it.place?.trim()?.takeIf { p -> p.isNotEmpty() } }
+    val town = towns.groupingBy { it.substringAfterLast(' ') }.eachCount().maxByOrNull { it.value }
+        ?.takeIf { it.value * 3 >= items.size }?.key
+    val pref = towns.groupingBy { it.substringBefore(' ') }.eachCount().maxByOrNull { it.value }
+        ?.takeIf { it.value * 3 >= items.size }?.key
+    return listOfNotNull(
+        town?.let { "$whenText $it" },
+        pref?.takeIf { it != town }?.let { "$whenText $it" },
+        whenText,
+        town,
+    ).distinct()
 }
