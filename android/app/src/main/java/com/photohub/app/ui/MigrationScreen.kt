@@ -139,7 +139,7 @@ private fun TakeoutStatusCard(open: (Dest) -> Unit, who: String? = null) {
         }
         // the ZIPs themselves: deleted after an error-free import, or still lying around
         Text("TakeoutのZIP", style = MaterialTheme.typography.titleSmall)
-        if (s.deleted.isNotEmpty()) Text("取り込み後に削除済み：${s.deleted.size} 個（最新 ${s.deleted.first().at.take(16).replace('T', ' ')}）",
+        if (s.deleted.isNotEmpty()) Text("取り込み後に削除済み：${s.deleted.size} 個（最新 ${localTime(s.deleted.first().at)}）",
             style = MaterialTheme.typography.bodySmall)
         if (s.leftover.isNotEmpty()) {
             Text("取り込み済みなのに残っているZIP：${s.leftover.size} 個（${humanBytes(s.leftover.sumOf { it.bytes })}）",
@@ -157,7 +157,7 @@ private fun TakeoutStatusCard(open: (Dest) -> Unit, who: String? = null) {
             Text("結果", style = MaterialTheme.typography.titleSmall)
             s.jobs.take(5).forEach { j ->
                 val state = when (j.state) { "done" -> "完了"; "failed" -> "失敗あり"; "running" -> "処理中"; "dry_run" -> "試運転（見込み）"; else -> j.state }
-                Text("$state・新規 ${j.new}・重複 ${j.duplicate}・失敗 ${j.error}" + (j.finishedAt?.let { "（${it.take(16).replace('T', ' ')}）" } ?: ""),
+                Text("$state・新規 ${j.new}・重複 ${j.duplicate}・失敗 ${j.error}" + (j.finishedAt?.let { "（${localTime(it)}）" } ?: ""),
                     style = MaterialTheme.typography.bodySmall,
                     color = if (j.error > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
             }
@@ -168,3 +168,11 @@ private fun TakeoutStatusCard(open: (Dest) -> Unit, who: String? = null) {
         }
     }
 }
+
+
+/** The Synology writes times in UTC (「2026-12-05T12:47:10」): shown in this phone's time (21:47 in Japan). */
+fun localTime(iso: String): String = try {
+    val t = if (iso.endsWith("Z") || iso.contains('+') || iso.lastIndexOf('-') > 9) java.time.OffsetDateTime.parse(iso).toInstant()
+            else java.time.LocalDateTime.parse(iso).toInstant(java.time.ZoneOffset.UTC)
+    java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(java.time.ZoneId.systemDefault()).format(t)
+} catch (_: Exception) { iso.take(16).replace('T', ' ') }
