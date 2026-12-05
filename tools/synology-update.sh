@@ -68,7 +68,7 @@ if ! docker pull -q "$IMG:latest" >> "$LOG" 2>&1; then
 fi
 [ -n "$cur_img" ] && docker tag "$cur_img" photohub-previous:latest 2>/dev/null
 compose() { docker compose up -d "$@" >> "$LOG" 2>&1 || docker-compose up -d "$@" >> "$LOG" 2>&1; }
-docker rm -f photohub >> "$LOG" 2>&1
+docker stop -t 60 photohub >> "$LOG" 2>&1; docker rm -f photohub >> "$LOG" 2>&1   # ask it to stop (finishes its writes), then swap
 compose
 
 # 4) does it answer?
@@ -86,7 +86,7 @@ else
   echo "$remote" >> "$BAD"; tail -n 20 "$BAD" > "$BAD.tmp" && mv "$BAD.tmp" "$BAD"
   if docker image inspect photohub-previous:latest >/dev/null 2>&1; then
     docker tag photohub-previous:latest "$IMG:latest"
-    docker rm -f photohub >> "$LOG" 2>&1
+    docker stop -t 60 photohub >> "$LOG" 2>&1; docker rm -f photohub >> "$LOG" 2>&1   # ask it to stop (finishes its writes), then swap
     compose
   fi
   say "新しい版が起動しなかったので、前の版に戻しました（update.txt を見てください）"

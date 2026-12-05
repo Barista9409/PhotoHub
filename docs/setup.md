@@ -89,7 +89,7 @@ PhotoHubの新しい版は、GitHubに入ると自動で作られます（`ghcr.
 
 ```
 cd /volume1/docker/photohub || exit 1
-{ date; docker rm -f photohub; docker compose up -d || docker-compose up -d; } >> /volume1/docker/photohub/update.txt 2>&1
+{ date; docker stop -t 60 photohub; docker rm -f photohub; docker compose up -d || docker-compose up -d; } >> /volume1/docker/photohub/update.txt 2>&1
 ```
 
 ### 新しい版を自動で入れる（おすすめ・最初に1回だけ設定）
@@ -172,7 +172,7 @@ if ! docker pull -q "$IMG:latest" >> "$LOG" 2>&1; then
 fi
 [ -n "$cur_img" ] && docker tag "$cur_img" photohub-previous:latest 2>/dev/null
 compose() { docker compose up -d "$@" >> "$LOG" 2>&1 || docker-compose up -d "$@" >> "$LOG" 2>&1; }
-docker rm -f photohub >> "$LOG" 2>&1
+docker stop -t 60 photohub >> "$LOG" 2>&1; docker rm -f photohub >> "$LOG" 2>&1   # ask it to stop (finishes its writes), then swap
 compose
 
 # 4) does it answer?
@@ -190,7 +190,7 @@ else
   echo "$remote" >> "$BAD"; tail -n 20 "$BAD" > "$BAD.tmp" && mv "$BAD.tmp" "$BAD"
   if docker image inspect photohub-previous:latest >/dev/null 2>&1; then
     docker tag photohub-previous:latest "$IMG:latest"
-    docker rm -f photohub >> "$LOG" 2>&1
+    docker stop -t 60 photohub >> "$LOG" 2>&1; docker rm -f photohub >> "$LOG" 2>&1   # ask it to stop (finishes its writes), then swap
     compose
   fi
   say "新しい版が起動しなかったので、前の版に戻しました（update.txt を見てください）"
