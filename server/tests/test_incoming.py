@@ -508,3 +508,16 @@ def test_photos_shared_from_another_app_go_into_an_album(settings, db, chie):
     # into an existing album too
     r2 = c.post("/api/albums/files", json={"file_hashes": [fa], "album_id": r["album_id"]}, headers=h).json()
     assert r2["album_id"] == r["album_id"] and r2["waiting"] == 0
+
+
+def test_drive_folder_renamed_by_cloud_sync_is_found(settings, db):
+    """Two Drive folders named PhotoHub once: Cloud Sync wrote the app's as 「PhotoHub (1)」. Found all the same,
+    and the plain name wins as soon as it is there again."""
+    from photohub.incoming import drive_dir
+    from photohub.users import add_user
+    u, _ = add_user(db, settings, "chie")
+    home = settings.homes_root / "chie"
+    (home / "GoogleDrive" / "PhotoHub (1)").mkdir(parents=True)
+    assert drive_dir(settings, u) == home / "GoogleDrive" / "PhotoHub (1)"
+    (home / "GoogleDrive" / "PhotoHub").mkdir()
+    assert drive_dir(settings, u) == home / "GoogleDrive" / "PhotoHub"

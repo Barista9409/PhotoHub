@@ -57,6 +57,14 @@ def drive_dir(settings: Settings, user: User) -> Path:
         found = []
     if found:
         return found[0]
+    # Cloud Sync renames a second folder of the same name 「PhotoHub (1)」: when that is the only one, use it
+    try:
+        numbered = sorted(p for p in list(home.glob("PhotoHub (*)")) + list(home.glob("*/PhotoHub (*)"))
+                          if p.is_dir() and p.parent.name != "Photos")
+    except OSError:
+        numbered = []
+    if numbered:
+        return numbered[0]
     old = settings.inbox.parent / "drive" / user.name
     if (old / "PhotoHub").is_dir():
         return old / "PhotoHub"
