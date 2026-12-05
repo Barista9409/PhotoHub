@@ -87,8 +87,21 @@ class DriveClient(private val app: PhotoHubApp) {
             body
         }
 
+    @Volatile private var checkedFolder: String? = null   // looked at once per run of the app, not per photo
+
     suspend fun folderId(token: String): String = withContext(Dispatchers.IO) {
-        app.prefs.driveFolder()?.let { return@withContext it }
+        app.prefs.driveFolder()?.let { id ->
+            if (id == checkedFolder) return@withContext id
+            // the folder this app made may have been deleted (or emptied from the trash) in Drive: then make
+            // it again instead of failing for every photo. (A folder made by hand is not visible to the app:
+            // Drive lets it see only what it made itself - the drive.file permission.)
+            val alive = try {
+                val o = json.parseToJsonElement(call(token, Request.Builder().url("$API/files/$id?fields=id,trashed"))) as JsonObject
+                o["trashed"]?.jsonPrimitive?.content != "true"
+            } catch (e: Exception) { if ("HTTP 404" in (e.message ?: "")) false else true }
+            if (alive) { checkedFolder = id; return@withContext id }
+            app.prefs.setDriveFolder(null)
+        }
         val q = URLEncoder.encode("name='$FOLDER' and mimeType='application/vnd.google-apps.folder' and trashed=false", "UTF-8")
         val found = json.parseToJsonElement(call(token, Request.Builder().url("$API/files?q=$q&fields=files(id)")))
             .let { (it as JsonObject)["files"] as kotlinx.serialization.json.JsonArray }
@@ -98,6 +111,7 @@ class DriveClient(private val app: PhotoHubApp) {
                 .post(meta.toRequestBody("application/json".toMediaType())))) as JsonObject)["id"]!!.jsonPrimitive.content
         }
         app.prefs.setDriveFolder(id)
+        checkedFolder = id
         id
     }
 
