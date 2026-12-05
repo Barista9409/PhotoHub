@@ -111,6 +111,9 @@ data class AlbumFilesBody(@SerialName("file_hashes") val fileHashes: List<String
                           val name: String? = null, val shared: Boolean = false)
 
 @Serializable
+data class FamilyPeople(val names: List<String> = emptyList())
+
+@Serializable
 data class PinsBody(val ids: List<Long> = emptyList())
 
 @Serializable
@@ -327,7 +330,8 @@ interface PhotoHubApi {
     @retrofit2.http.PUT("api/me/settings") suspend fun setMySettings(@Body body: MySettings): MySettings
     @GET("api/status") suspend fun status(): Status
     @GET("api/me/folders") suspend fun myFolders(): MyFolders
-    @GET("api/me/takeout") suspend fun takeoutStatus(): TakeoutStatus
+    @GET("api/me/takeout") suspend fun takeoutStatus(@Query("who") who: String? = null): TakeoutStatus
+    @GET("api/family/people") suspend fun familyPeople(): FamilyPeople
     @POST("api/me/takeout/cleanup") suspend fun takeoutCleanup(): Map<String, Int>
     @POST("api/media/delete") suspend fun deleteMedia(@Body body: HashesBody): Map<String, Int>
     @POST("api/albums") suspend fun createAlbum(@Body body: AlbumNewBody): Map<String, Long>

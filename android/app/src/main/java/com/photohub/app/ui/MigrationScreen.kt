@@ -73,18 +73,35 @@ fun MigrationScreen(open: (Dest) -> Unit = {}) {
 fun TakeoutStatusScreen(open: (Dest) -> Unit) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 32.dp)) {
         SectionTitle("Takeoutの取り込み")
-        Group { TakeoutStatusCard(open) }
+        // an administrator can look at each family member's import
+        val app = androidx.compose.ui.platform.LocalContext.current.applicationContext as com.photohub.app.PhotoHubApp
+        val people by androidx.compose.runtime.produceState(emptyList<String>()) {
+            // own name first (own import, with its buttons), then the others
+            value = try {
+                val me = app.net.api()?.me()
+                if (me?.admin == true) listOf(me.name) + app.net.api()?.familyPeople()?.names.orEmpty().filter { it != me.name } else emptyList()
+            } catch (_: Exception) { emptyList() }
+        }
+        var who by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf<String?>(null) }
+        if (people.size > 1) androidx.compose.foundation.lazy.LazyRow(contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(people.size) { i ->
+                val n = people[i]
+                androidx.compose.material3.FilterChip((who ?: people.first()) == n, { who = if (i == 0) null else n }, label = { Text("$n さん") })
+            }
+        }
+        Group { androidx.compose.runtime.key(who) { TakeoutStatusCard(open, who) } }
     }
 }
 
 @Composable
-private fun TakeoutStatusCard(open: (Dest) -> Unit) {
+private fun TakeoutStatusCard(open: (Dest) -> Unit, who: String? = null) {
     val app = androidx.compose.ui.platform.LocalContext.current.applicationContext as com.photohub.app.PhotoHubApp
     var st by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<com.photohub.app.data.api.TakeoutStatus?>(null) }
     var err by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
     androidx.compose.runtime.LaunchedEffect(Unit) {
         while (true) {   // refresh every 5 seconds while this screen is open
-            try { st = app.net.api()?.takeoutStatus(); err = if (st == null) "Synologyにつながりません" else null }
+            try { st = app.net.api()?.takeoutStatus(who); err = if (st == null) "Synologyにつながりません" else null }
             catch (e: retrofit2.HttpException) { err = if (e.code() == 404) "Synology側（サーバー）が古い版です。更新すると表示されます" else "エラー（${e.code()}）" }
             catch (e: Exception) { err = "Synologyにつながりません" }
             kotlinx.coroutines.delay(5000)
@@ -127,7 +144,8 @@ private fun TakeoutStatusCard(open: (Dest) -> Unit) {
         if (s.leftover.isNotEmpty()) {
             Text("取り込み済みなのに残っているZIP：${s.leftover.size} 個（${humanBytes(s.leftover.sumOf { it.bytes })}）",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-            androidx.compose.material3.OutlinedButton({
+            // someone else's (an administrator looking): theirs to delete, from their own phone
+            if (who == null) androidx.compose.material3.OutlinedButton({
                 scope.launch { msg = try { "${app.net.api()!!.takeoutCleanup()["deleted"] ?: 0} 個を削除しました" } catch (e: Exception) { "削除できませんでした" } }
             }) { Text("取り込み済みのZIPを削除する") }
         }

@@ -402,3 +402,17 @@ def test_link_photos_keeps_the_login_encrypted_and_probe_reports(settings, db, m
     assert ("SYNO.API.Auth", "login", "DEV1") in seen  # no 2-step code needed again
     assert c.delete("/api/me/synology-link", headers=h).json()["ok"]
     assert c.get("/api/me", headers=h).json()["photos_linked"] is False
+
+
+def test_admin_sees_a_family_members_takeout(settings, db, family):
+    from photohub.db import ImportJob
+    c = family["client"]
+    chie, h_chie = family["chie"]
+    _, h_reo = family["reo"]
+    with db.session() as s:
+        s.add(ImportJob(source="takeout", archive_name="takeout-1-001.zip", user_id=chie.id, state="done", new_count=12))
+    assert c.get("/api/family/people", headers=h_reo).json()["names"] == ["reo", "chie"]
+    st = c.get("/api/me/takeout", params={"who": "chie"}, headers=h_reo).json()
+    assert st["jobs"][0]["state"] == "done" and st["jobs"][0]["new"] == 12
+    assert c.get("/api/me/takeout", headers=h_reo).json()["jobs"] == []          # reo's own: none
+    assert c.get("/api/me/takeout", params={"who": "reo"}, headers=h_chie).status_code == 403   # not for others

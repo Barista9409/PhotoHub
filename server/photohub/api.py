@@ -443,10 +443,28 @@ def create_app(settings: Settings, db: Database) -> FastAPI:
             s.get(User, user.id).dsm_secret = None
         return {"ok": True}
 
+    @app.get("/api/family/people")
+    def family_people(user: User = Depends(auth)) -> dict:
+        """The family's names (for an administrator looking at someone's Takeout import)."""
+        if not user.is_admin:
+            raise HTTPException(403, "administrators only")
+        with db.session() as s:
+            return {"names": [u.name for u in s.execute(select(User).order_by(User.id)).scalars()]}
+
     @app.get("/api/me/takeout")
-    def my_takeout(user: User = Depends(auth)) -> dict:
-        """Where this person's Google Photos migration is: ZIPs found, waiting, being imported, results."""
+    def my_takeout(who: str | None = None, user: User = Depends(auth)) -> dict:
+        """Where this person's Google Photos migration is: ZIPs found, waiting, being imported, results.
+        An administrator may look at another family member's (who=<name>)."""
         from .takeout import PROGRESS, takeout_sources
+        if who and who != user.name:
+            if not user.is_admin:
+                raise HTTPException(403, "administrators only")
+            with db.session() as s:
+                other = s.execute(select(User).where(User.name == who)).scalars().first()
+                if other is None:
+                    raise HTTPException(404, "no such person")
+                s.expunge(other)
+            user = other
         def zinfo(p: Path) -> dict:
             try:
                 return {"name": p.name, "bytes": p.stat().st_size}
