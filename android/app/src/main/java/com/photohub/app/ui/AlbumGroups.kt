@@ -75,7 +75,8 @@ fun albumGroups(albums: List<AlbumWithCount>, family: Boolean, phoneFolders: Set
     fun of(origin: String) = albums.filter { it.origin == origin }
     val growth = of("growth").sortedWith(compareBy({ it.name.substringBeforeLast(' ') },
         { it.name.substringAfterLast(' ').removeSuffix("歳").toIntOrNull() ?: 0 }))
-    val own = albums.filter { it.origin !in AUTO && !(it.origin == "device" && it.name in phoneFolders) }
+    // the albums that came from Google Photos (Takeout) have a door of their own, so they are easy to find
+    val own = albums.filter { it.origin !in AUTO && it.origin != "google" && !(it.origin == "device" && it.name in phoneFolders) }
     return listOf(
         AlbumGroup("fav", if (family) "家族のお気に入り" else "お気に入り", "♡を付けた写真", of("favorite")),
         AlbumGroup("person", "人物", "Synology Photosが見分けた人ごと", of("person"), sort = "count"),
@@ -87,6 +88,7 @@ fun albumGroups(albums: List<AlbumWithCount>, family: Boolean, phoneFolders: Set
         AlbumGroup("place", "場所", "写真をたくさん撮った町ごと", of("place"), sort = "count"),
         AlbumGroup("own", if (family) "家族のアルバム" else "自分のアルバム",
             if (family) "家族みんなが見られるアルバム" else "自分で作ったアルバム", own),
+        AlbumGroup("google", "Googleフォトのアルバム", "Googleフォトから引っ越してきたアルバム", of("google")),
         AlbumGroup("folder", "共有フォルダ", "家族の共有フォルダを、そのままアルバムに", of("folder")),
         AlbumGroup("kind", "種類", "スクリーンショットなど", of("kind")),
     )
