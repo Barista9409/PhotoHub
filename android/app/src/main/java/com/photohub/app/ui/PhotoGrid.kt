@@ -340,18 +340,7 @@ fun MediaGrid(allItems: List<TimelineItem>, onOpen: (List<TimelineItem>, Int) ->
                 var more by remember { mutableStateOf(false) }
                 fun chosen() = items.filter { it.itemKey in selected }
                 fun onSyno() = chosen().filter { it.hash != null }
-                if (onPick != null) Row(Modifier.padding(horizontal = 4.dp).height(56.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton({ selected = emptySet() }) { Icon(Icons.Default.Close, "選ぶのをやめる") }
-                    Text("${selected.size} 件", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, maxLines = 1)
-                    androidx.compose.material3.Button({ onPick(chosen()) }) { Text("追加") }
-                } else Row(Modifier.padding(horizontal = 4.dp).height(56.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton({ selected = emptySet() }) { Icon(Icons.Default.Close, "選択をやめる") }
-                    Text("${selected.size} 件", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, maxLines = 1)
-                    val all = items.size == selected.size
-                    androidx.compose.material3.TextButton({ selected = if (all) emptySet() else items.map { it.itemKey }.toSet() }) {
-                        Text(if (all) "すべて解除" else "すべて選択", maxLines = 1)
-                    }
-                    IconButton({
+                fun shareChosen() {
                         val list = chosen()
                         scope.launch {
                             busy = "準備中…"
@@ -367,7 +356,34 @@ fun MediaGrid(allItems: List<TimelineItem>, onOpen: (List<TimelineItem>, Int) ->
                                 ctx.startActivity(Intent.createChooser(send, "共有"))
                             }
                         }
-                    }) { Icon(Icons.Default.Share, "共有") }
+                }
+                fun removeFromThisAlbum() {
+                    val id = albumId ?: return
+                    val hs = onSyno().map { it.hash!! }
+                    selected = emptySet()
+                    scope.launch {
+                        toast = try { app.net.api()!!.removeFromAlbum(id, com.photohub.app.data.api.HashesBody(hs)); "${hs.size} 枚をこのアルバムから外しました（写真は消えません）" }
+                                catch (e: Exception) { "外せませんでした（${e.message}）" }
+                        com.photohub.app.data.SyncWorker.runNow(ctx)
+                    }
+                }
+                if (onPick != null) Row(Modifier.padding(horizontal = 4.dp).height(56.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton({ selected = emptySet() }) { Icon(Icons.Default.Close, "選ぶのをやめる") }
+                    Text("${selected.size} 件", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, maxLines = 1)
+                    androidx.compose.material3.Button({ onPick(chosen()) }) { Text("追加") }
+                } else Row(Modifier.padding(horizontal = 4.dp).height(56.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton({ selected = emptySet() }) { Icon(Icons.Default.Close, "選択をやめる") }
+                    Text("${selected.size} 件", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, maxLines = 1)
+                    val all = items.size == selected.size
+                    androidx.compose.material3.TextButton({ selected = if (all) emptySet() else items.map { it.itemKey }.toSet() }) {
+                        Text(if (all) "すべて解除" else "すべて選択", maxLines = 1)
+                    }
+                    if (albumId == null) IconButton({ shareChosen() }) { Icon(Icons.Default.Share, "共有") }
+                    else {
+                        // inside an album: the two things done most there, in sight (share moves into ︙)
+                        IconButton({ albumOf = onSyno() }) { Icon(Icons.Default.PhotoAlbum, "ほかのアルバムに追加・新しく作る") }
+                        IconButton({ removeFromThisAlbum() }) { Icon(Icons.Default.RemoveCircleOutline, "このアルバムから外す") }
+                    }
                     // suggestion lists: keep these (off the list for good) next to delete
                     if (onExclude != null) androidx.compose.material3.TextButton({ val l = chosen(); selected = emptySet(); onExclude(l) }) {
                         Text("除外", maxLines = 1)
@@ -381,7 +397,7 @@ fun MediaGrid(allItems: List<TimelineItem>, onOpen: (List<TimelineItem>, Int) ->
                                     onClick = { more = false; action() })
                             entry(Icons.Default.Delete, "削除") { confirmDelete = chosen() }
                             entry(Icons.Default.Download, "このスマホに保存") { downloadOf = chosen() }
-                            entry(Icons.Default.PhotoAlbum, "アルバムに追加") { albumOf = onSyno() }
+                            entry(Icons.Default.PhotoAlbum, if (albumId != null) "ほかのアルバムに追加・新しく作る" else "アルバムに追加・新しく作る") { albumOf = onSyno() }
                             // photos still only on this phone (e.g. a folder that is not sent on its own)
                             val phoneOnly = chosen().filter { it.hash == null && it.localUri != null && it.itemKey.startsWith("local:") }
                             if (phoneOnly.isNotEmpty()) entry(Icons.Default.CloudUpload, "Synologyに送る（${phoneOnly.size} 件）") {
@@ -390,15 +406,8 @@ fun MediaGrid(allItems: List<TimelineItem>, onOpen: (List<TimelineItem>, Int) ->
                                 com.photohub.app.data.BackupWorker.runNow(ctx)
                                 toast = "${phoneOnly.size} 件を送ります（設定の「同期設定」で進み具合が見られます）"
                             }
-                            if (albumId != null) entry(Icons.Default.RemoveCircleOutline, "このアルバムから外す") {
-                                val hs = onSyno().map { it.hash!! }
-                                selected = emptySet()
-                                scope.launch {
-                                    toast = try { app.net.api()!!.removeFromAlbum(albumId, com.photohub.app.data.api.HashesBody(hs)); "アルバムから外しました" }
-                                            catch (e: Exception) { "外せませんでした（${e.message}）" }
-                                    com.photohub.app.data.SyncWorker.runNow(ctx)
-                                }
-                            }
+                            if (albumId != null) entry(Icons.Default.RemoveCircleOutline, "このアルバムから外す") { removeFromThisAlbum() }
+                            if (albumId != null) entry(Icons.Default.Share, "共有") { shareChosen() }
                             entry(Icons.Default.Favorite, "お気に入りにする") {
                                 val list = onSyno()
                                 app.toggleFavorite(list.map { it.hash!! })
