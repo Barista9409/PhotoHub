@@ -366,7 +366,7 @@ fun VideoPlayer(app: PhotoHubApp, item: TimelineItem, base: String?) {
         if (ready != null) return@LaunchedEffect
         ready = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             try {
-                app.net.client(app.token).newBuilder().callTimeout(4, java.util.concurrent.TimeUnit.SECONDS).build()
+                app.net.client(app.token).newBuilder().callTimeout(2, java.util.concurrent.TimeUnit.SECONDS).build()
                     .newCall(okhttp3.Request.Builder().url("$base/api/playable/${item.hash}").head().build()).execute().use { it.code == 200 }
             } catch (e: Exception) { false }
         }
@@ -457,12 +457,15 @@ fun VideoPlayer(app: PhotoHubApp, item: TimelineItem, base: String?) {
     Box(Modifier.fillMaxSize()) {
         AndroidView(factory = { PlayerView(it).apply { this.player = player; setShowNextButton(false); setShowPreviousButton(false) } },
             modifier = Modifier.fillMaxSize())
+        // until it plays: the video's own picture (not a black screen with a play button that does nothing yet)
+        if (!started) coil3.compose.AsyncImage(previewModel(app, item, base), item.name, contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+            modifier = Modifier.fillMaxSize().background(Color.Black))
         error?.let {
             Text(it, color = Color.White, modifier = Modifier.align(Alignment.Center)
                 .background(Color(0xCC000000), RoundedCornerShape(12.dp)).padding(16.dp))
         }
         // progress while it loads: how much arrived, how fast, and how close it is to starting
-        if (error == null && !started && (buffering || preparing)) {
+        if (error == null && !started) {   // from the first moment: what it is doing, not a still black screen
             val where = sources.getOrNull(at).orEmpty().let { u ->
                 when { u.startsWith("content:") -> "このスマホ"; u.contains("googleapis") -> "Googleドライブ"
                        u.contains("/api/playable") || u == "playable" -> "Synology（再生用）"; else -> "Synology" } }
@@ -487,7 +490,7 @@ fun VideoPlayer(app: PhotoHubApp, item: TimelineItem, base: String?) {
             }
             Column(Modifier.align(Alignment.BottomCenter).padding(start = 24.dp, end = 24.dp, bottom = 120.dp)
                 .background(Color(0xCC000000), RoundedCornerShape(12.dp)).padding(14.dp)) {
-                Text(line.ifEmpty { "読み込み中…（$where から）" }, color = Color.White, style = MaterialTheme.typography.bodyMedium)
+                Text(line.ifEmpty { if (ready == null) "再生の準備をしています…" else "読み込み中…（$where から）" }, color = Color.White, style = MaterialTheme.typography.bodyMedium)
                 androidx.compose.foundation.layout.Spacer(Modifier.padding(top = 8.dp))
                 if (preparing) androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
                 else androidx.compose.material3.LinearProgressIndicator(progress = { toStart }, modifier = Modifier.fillMaxWidth())
