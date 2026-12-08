@@ -108,6 +108,9 @@ class Hashes(BaseModel):
     hashes: list[str]
 
 
+UPDATE_REPO = os.environ.get("PHOTOHUB_UPDATE_REPO", "Barista9409/PhotoHub")
+
+
 class Pins(BaseModel):
     ids: list[int]
 
@@ -442,6 +445,55 @@ def create_app(settings: Settings, db: Database) -> FastAPI:
         with db.session() as s:
             s.get(User, user.id).dsm_secret = None
         return {"ok": True}
+
+    # ---- app updates through the Synology (a phone that cannot reach GitHub, e.g. its VPN lets only
+    # PhotoHub through and that way has no internet): the Synology fetches them for it. The phone still
+    # checks the file's hash and its signing key, so this path cannot hand it anything else.
+    _app_cache: dict = {}
+
+    def _github(url: str, timeout: float = 30):  # noqa: ANN202
+        import httpx
+        r = httpx.get(url, follow_redirects=True, timeout=timeout)
+        r.raise_for_status()
+        return r
+
+    @app.get("/api/app/latest")
+    def app_latest(user: User = Depends(auth)) -> dict:
+        """PhotoHub.json of the newest app release (kept 10 minutes)."""
+        import time
+        hit = _app_cache.get("latest")
+        if hit and time.time() - hit[0] < 600:
+            return hit[1]
+        try:
+            data = _github(f"https://github.com/{UPDATE_REPO}/releases/latest/download/PhotoHub.json").json()
+        except Exception as e:  # noqa: BLE001
+            raise HTTPException(502, f"GitHub unreachable from the Synology: {e}") from e
+        _app_cache["latest"] = (time.time(), data)
+        return data
+
+    @app.get("/api/app/apk/{name}")
+    def app_apk(name: str, user: User = Depends(auth)):  # noqa: ANN201
+        """The APK of a release, downloaded once to the Synology and handed to the phones from there."""
+        import re as _re
+        from fastapi.responses import FileResponse
+        m = _re.fullmatch(r"photohub-(\d+(?:\.\d+){1,3})\.apk", name)
+        if not m:
+            raise HTTPException(404, "not an app file")
+        d = settings.cache / "app"
+        d.mkdir(parents=True, exist_ok=True)
+        f = d / name
+        if not f.exists():
+            try:
+                body = _github(f"https://github.com/{UPDATE_REPO}/releases/download/v{m.group(1)}/{name}", timeout=300).content
+            except Exception as e:  # noqa: BLE001
+                raise HTTPException(502, f"GitHub unreachable from the Synology: {e}") from e
+            tmp = f.with_suffix(".part")
+            tmp.write_bytes(body)
+            tmp.replace(f)
+            for old in d.glob("photohub-*.apk"):   # keep the newest few only
+                if old != f and old.stat().st_mtime < f.stat().st_mtime - 30 * 86400:
+                    old.unlink(missing_ok=True)
+        return FileResponse(f, media_type="application/vnd.android.package-archive", filename=name)
 
     @app.get("/api/family/people")
     def family_people(user: User = Depends(auth)) -> dict:

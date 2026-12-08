@@ -149,12 +149,32 @@ class Updater(private val app: PhotoHubApp) {
         }
     }
 
+    /** Through the Synology: for a phone that cannot reach GitHub (its VPN lets only PhotoHub through, and
+     *  that way has no internet). The file is checked the same way (hash, signing key). */
+    private suspend fun fetchLatestViaNas(): AppRelease? {
+        val base = app.net.baseUrl() ?: return null
+        val body = app.net.client(app.prefs.current().token).newBuilder().callTimeout(30, TimeUnit.SECONDS).build()
+            .newCall(Request.Builder().url("$base/api/app/latest").build()).execute().use { r ->
+                if (!r.isSuccessful) throw IllegalStateException("Synology経由 HTTP ${r.code}")
+                r.body!!.string()
+            }
+        val r = json.decodeFromString<AppRelease>(body)
+        if (r.versionCode <= 0 || r.apk.isBlank()) return null
+        return r.copy(apkUrl = "$base/api/app/apk/${r.apk}")
+    }
+
+    private suspend fun fetchLatestAny(): AppRelease? = try { fetchLatest() } catch (e: Exception) {
+        // GitHub did not answer (time-out ...): ask the Synology to fetch it
+        try { fetchLatestViaNas() ?: throw e } catch (e2: Exception) { throw IllegalStateException("GitHubにもSynologyにもつながりません（${e.message} / ${e2.message}）") }
+    }
+
     private fun fetchLatest(): AppRelease? {
         // the fixed-name manifest of the newest release, from the download address (no hourly limit)
         try {
             val r = json.decodeFromString<AppRelease>(get("https://github.com/${BuildConfig.UPDATE_REPO}/releases/latest/download/PhotoHub.json"))
             if (r.versionCode > 0 && r.apk.isNotBlank())
                 return r.copy(apkUrl = "https://github.com/${BuildConfig.UPDATE_REPO}/releases/download/v${r.versionName}/${r.apk}")
+        } catch (e: java.io.IOException) { throw e   // GitHub not reachable: no point asking its API (the Synology is next)
         } catch (_: Exception) { /* releases before this file existed: ask the API */ }
         val body = try {
             get("https://api.github.com/repos/${BuildConfig.UPDATE_REPO}/releases/latest", "application/vnd.github+json")
@@ -173,7 +193,7 @@ class Updater(private val app: PhotoHubApp) {
     suspend fun check(): AppRelease? = withContext(Dispatchers.IO) {
         _state.value = State.Checking
         try {
-            val r = fetchLatest() ?: run { _state.value = State.UpToDate; return@withContext null }
+            val r = fetchLatestAny() ?: run { _state.value = State.UpToDate; return@withContext null }
             if (r.versionCode > currentVersionCode) {
                 // a file downloaded earlier and still valid?
                 val f = apkFile(r)
@@ -196,7 +216,10 @@ class Updater(private val app: PhotoHubApp) {
             val out = apkFile(r)
             File(out.parentFile, "").listFiles()?.filter { it != out }?.forEach { it.delete() }  // old downloads
             val tmp = File(out.path + ".part")
-            http.newCall(Request.Builder().url(r.apkUrl).build()).execute().use { resp ->
+            // from the Synology (see fetchLatestViaNas): with this phone's login; from GitHub: the plain client
+            val client = if (r.apkUrl.contains("/api/app/apk/"))
+                app.net.client(app.prefs.current().token).newBuilder().readTimeout(10, TimeUnit.MINUTES).build() else http
+            client.newCall(Request.Builder().url(r.apkUrl).build()).execute().use { resp ->
                     if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code}")
                     val body = resp.body!!
                     val total = body.contentLength().takeIf { it > 0 } ?: r.size

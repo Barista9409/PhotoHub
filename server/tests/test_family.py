@@ -416,3 +416,24 @@ def test_admin_sees_a_family_members_takeout(settings, db, family):
     assert st["jobs"][0]["state"] == "done" and st["jobs"][0]["new"] == 12
     assert c.get("/api/me/takeout", headers=h_reo).json()["jobs"] == []          # reo's own: none
     assert c.get("/api/me/takeout", params={"who": "reo"}, headers=h_chie).status_code == 403   # not for others
+
+
+def test_app_update_through_the_synology(settings, db, family, monkeypatch):
+    """A phone that cannot reach GitHub gets the release information and the APK from the Synology."""
+    import httpx
+    c = family["client"]
+    _, h = family["reo"]
+    calls = []
+
+    def fake_get(url, **kw):
+        calls.append(url)
+        req = httpx.Request("GET", url)
+        if url.endswith("PhotoHub.json"):
+            return httpx.Response(200, json={"versionCode": 142, "versionName": "0.52.11", "apk": "photohub-0.52.11.apk"}, request=req)
+        return httpx.Response(200, content=b"APK", request=req)
+    monkeypatch.setattr(httpx, "get", fake_get)
+    assert c.get("/api/app/latest", headers=h).json()["versionCode"] == 142
+    r = c.get("/api/app/apk/photohub-0.52.11.apk", headers=h)
+    assert r.status_code == 200 and r.content == b"APK"
+    assert c.get("/api/app/apk/photohub-0.52.11.apk", headers=h).content == b"APK" and len(calls) == 2   # kept on the NAS
+    assert c.get("/api/app/apk/..%2Fsecret", headers=h).status_code == 404
