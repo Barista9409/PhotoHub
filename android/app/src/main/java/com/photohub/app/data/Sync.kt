@@ -178,7 +178,7 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
             else if (manual) androidx.work.ListenableWorker.Result.failure(workDataOf("msg" to r.message))
             else androidx.work.ListenableWorker.Result.retry()
         } catch (e: Exception) {
-            AppLog.error("同期", e)
+            if (e !is kotlinx.coroutines.CancellationException) AppLog.error("同期", e)   // stopped by Android (a newer run took over): not a failure
             if (manual) androidx.work.ListenableWorker.Result.failure(workDataOf("msg" to "Synologyにつながりませんでした"))
             else androidx.work.ListenableWorker.Result.retry()
         }
@@ -242,7 +242,7 @@ class NewMediaWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
                 if (s.configured && (s.backupNas || s.backupDrive)) BackupWorker.runNow(applicationContext)
             }
         } catch (e: Exception) {
-            AppLog.error("新しい写真の確認", e)
+            if (e !is kotlinx.coroutines.CancellationException) AppLog.error("新しい写真の確認", e)   // stopped by Android (a newer run took over): not a failure
         } finally {
             watch(applicationContext, fromWorker = true)   // next new photo
         }

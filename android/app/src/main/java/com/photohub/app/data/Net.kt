@@ -26,6 +26,22 @@ class Net(private val ctx: Context, private val prefs: Prefs) {
     @Volatile private var cachedBase: String? = null
     @Volatile private var cachedAt = 0L
 
+    init {
+        // Wi-Fi <-> mobile: the address chosen a moment ago (home LAN or Tailscale) may be wrong now - choose
+        // again at once instead of waiting up to 8 seconds per request on an address that cannot answer
+        try {
+            ctx.getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: android.net.Network) { cachedBase = null }
+                override fun onLost(network: android.net.Network) { cachedBase = null }
+                override fun onCapabilitiesChanged(network: android.net.Network, caps: NetworkCapabilities) {
+                    val wifi = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                    if (wifi != lastWifi) { lastWifi = wifi; cachedBase = null }
+                }
+            })
+        } catch (_: Exception) {}
+    }
+    @Volatile private var lastWifi: Boolean? = null
+
     fun client(token: String): OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(120, TimeUnit.SECONDS)
@@ -94,7 +110,10 @@ class Net(private val ctx: Context, private val prefs: Prefs) {
         cachedBase?.let { if (!force && now - cachedAt < 60_000) return@withContext it }
         // At home (SSID matches, or SSID unknown) try the LAN first; away, go straight to Tailscale.
         val ssid = currentSsid()
-        val away = s.homeSsid.isNotBlank() && ssid != null && ssid != s.homeSsid || (ssid == null && isMetered())
+        val onWifi = try {
+            ctx.getSystemService(ConnectivityManager::class.java).let { cm -> cm.getNetworkCapabilities(cm.activeNetwork)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true }
+        } catch (_: Exception) { true }
+        val away = !onWifi || s.homeSsid.isNotBlank() && ssid != null && ssid != s.homeSsid || (ssid == null && isMetered())
         val ordered = (if (away) listOf(s.remoteUrl, s.lanUrl) else listOf(s.lanUrl, s.remoteUrl))
             .filter { it.isNotBlank() }
         val found = ordered.firstOrNull { answers(it) }

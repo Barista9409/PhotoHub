@@ -136,6 +136,7 @@ def digest(db: Database, settings: Settings, months_back: int = 3) -> int:
                 picked = sorted(picked, key=lambda m: m.taken_at)[:DIGEST_MAX]
                 if _upsert(s, "digest", owner, f"{yy}-{mm:02d}", f"{yy}年{mm}月のふりかえり", [m.id for m in picked]):
                     n += 1
+            s.commit()   # one person at a time: phones sending photos meanwhile are not kept waiting
     return n
 
 
@@ -183,6 +184,7 @@ def trips(db: Database, settings: Settings) -> int:
                     run = []
                 run.append(m)
             flush(run)
+            s.commit()   # one person at a time
     return n
 
 
@@ -353,6 +355,7 @@ def places(db: Database, settings: Settings) -> int:
             for name, ids in top:
                 if len(ids) >= PLACE_MIN_PHOTOS and _upsert(s, "place", owner, name, name, ids):
                     n += 1
+            s.commit()   # one person at a time
     return n
 
 
@@ -616,6 +619,7 @@ def cover(db: Database, settings: Settings) -> dict:
             in_any = set(s.execute(select(AlbumItem.media_id).join(Album, Album.id == AlbumItem.album_id)
                                    .where(_album_owner(owner))).scalars())
             coverage[str(owner)] = [sum(1 for m in ms if m.id in in_any), len(ms)]
+            s.commit()   # one person at a time: phones sending photos meanwhile are not kept waiting
         kv_set(s, "album_coverage", _json.dumps(coverage))
     return out
 

@@ -182,6 +182,23 @@ data class GeoPoint(val itemKey: String, val hash: String?, val localUri: String
 
 @Dao
 interface MediaDao {
+    // ---- the four tables for the photo lists (built in memory: see Timeline.kt) ----
+    @Query("""SELECT hash, fileHash, kind, mime, takenAt, tz, lat, lon, w, h, duration, bytes, name, stores, space, place, rot
+              FROM remote_media""")
+    suspend fun remoteSlim(): List<RemoteSlim>
+
+    @Query("SELECT mediaStoreId, uri, kind, mime, name, size, takenAt, w, h, lat, lon, fileHash, onNas FROM local_media")
+    suspend fun localSlim(): List<LocalSlim>
+
+    @Query("SELECT * FROM drive_file")
+    suspend fun driveAll(): List<DriveFile>
+
+    @Query("SELECT * FROM remote_alias")
+    suspend fun aliasesAll(): List<RemoteAlias>
+
+    @Transaction   // one consistent moment for all four
+    suspend fun timelineParts(): TimelineParts = TimelineParts(remoteSlim(), localSlim(), driveAll(), aliasesAll())
+
     @Transaction   // big lists: one consistent snapshot, never a half-changed read
     @Query("SELECT * FROM ($MY_SELECT) ORDER BY takenAt DESC")
     suspend fun timelineNow(): List<TimelineItem>

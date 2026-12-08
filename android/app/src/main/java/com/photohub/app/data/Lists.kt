@@ -1,5 +1,6 @@
 package com.photohub.app.data
 
+import com.photohub.app.data.db.Timeline
 import android.content.Context
 import com.photohub.app.data.db.AlbumWithCount
 import com.photohub.app.data.db.AppDb
@@ -43,13 +44,15 @@ class Lists(ctx: Context, db: AppDb, scope: CoroutineScope) {
         cache.read()?.let { AppLog.time("写真一覧（保存分を読む）", System.currentTimeMillis() - t0); emit(it) }
         var first = true
         emitAll(db.watch("remote_media", "local_media", "drive_file", "remote_alias") {
-            AppLog.timed("写真一覧（読み直し）") { dao.timelineNow() }
+            AppLog.timed("写真一覧（読み直し）") {
+                Timeline.build(dao.timelineParts(), setOf("mine", "minefam"), withPhoneAndDrive = true)
+            }
         }.onEach {
             if (first) { first = false; AppLog.time("写真一覧（データベース・${it.size / 1000}千件台）", System.currentTimeMillis() - t0) }
             cache.write(it)
         })
     }.distinctUntilChanged().keepGoing().flowOn(Dispatchers.IO).stateIn(scope, SharingStarted.Eagerly, null)
-    val shared: StateFlow<List<TimelineItem>?> = db.watch("remote_media", "local_media", "drive_file", "remote_alias") { dao.sharedSpaceNow() }
+    val shared: StateFlow<List<TimelineItem>?> = db.watch("remote_media", "local_media", "drive_file", "remote_alias") { Timeline.build(dao.timelineParts(), setOf("shared", "family", "minefam", "granted"), withPhoneAndDrive = false) }
         .stateIn(scope, SharingStarted.Eagerly, null)
     val sharedFolders: StateFlow<List<FolderOf>?> = dao.sharedFolders().calm().stateIn(scope, SharingStarted.Eagerly, null)
     val albums: StateFlow<List<AlbumWithCount>?> = db.watch("album", "album_media", "remote_media") { dao.albumsNow() }
