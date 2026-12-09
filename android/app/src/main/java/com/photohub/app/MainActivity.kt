@@ -83,6 +83,15 @@ class MainActivity : ComponentActivity() {
         intent.data?.takeIf { it.scheme == "photohub" }?.let { setupLink.value = it.buildUpon().fragment("${System.nanoTime()}").build().toString() }
     }
 
+    override fun onStop() {
+        super.onStop()
+        // a new version waiting and 「自動で更新」 on: put it in now that the app is not in use
+        val app = application as PhotoHubApp
+        val st = app.updater.state.value
+        if (st is com.photohub.app.data.Updater.State.Available || st is com.photohub.app.data.Updater.State.Ready)
+            app.scope.launch { if (app.prefs.current().autoUpdate) app.updater.installWhenAway(app) }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()

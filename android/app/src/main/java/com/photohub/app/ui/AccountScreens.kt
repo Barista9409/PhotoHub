@@ -521,8 +521,8 @@ fun UpdateRow() {
         app.updater.download(r)?.let { if (app.updater.canInstall()) app.updater.install(it) else ctx.startActivity(app.updater.installPermissionIntent()) }
     }
     val (sub, action) = when (val x = st) {
-        is Updater.State.Available -> "新しい版 ${x.release.versionName} があります。押すと変更点を見て更新できます" to { notesOf = x.release }
-        is Updater.State.Ready -> "${x.release.versionName} の準備ができました。押すと変更点を見てインストール" to { notesOf = x.release }
+        is Updater.State.Available -> "新しい版 ${x.release.versionName} があります。押すと更新します" to { notesOf = x.release }
+        is Updater.State.Ready -> "${x.release.versionName} の準備ができました。押すと入れます" to { notesOf = x.release }
         is Updater.State.Downloading -> "ダウンロード中 ${x.percent}%" to {}
         Updater.State.Installing -> "インストール中…" to {}
         Updater.State.UpToDate -> "最新です（${app.updater.currentVersionName}）。押すと確認" to { scope.launch { app.updater.check() }; Unit }
@@ -533,26 +533,16 @@ fun UpdateRow() {
     notesOf?.let { r -> UpdateDialog(r) { notesOf = null } }
 }
 
-/** What changed in the new version, and the button that downloads and installs it. */
+/** One tap: download and install at once (what changed is shown once the new version starts). */
 @Composable
 fun UpdateDialog(r: com.photohub.app.data.api.AppRelease, onDone: () -> Unit) {
     val ctx = LocalContext.current
     val app = ctx.applicationContext as PhotoHubApp
-    val scope = rememberCoroutineScope()
-    val st by app.updater.state.collectAsState()
-    AlertDialog(onDismissRequest = onDone,
-        title = { Text("PhotoHub ${r.versionName} の変更点") },
-        text = { androidx.compose.foundation.lazy.LazyColumn(Modifier.heightIn(max = 400.dp)) {
-            item { Text(r.notes.ifBlank { "（変更点の記載はありません）" }, style = MaterialTheme.typography.bodyMedium) } } },
-        confirmButton = { TextButton({
-            onDone()
-            val x = st
-            if (x is Updater.State.Ready) { if (app.updater.canInstall()) app.updater.install(x.file) else ctx.startActivity(app.updater.installPermissionIntent()) }
-            else scope.launch {
-                app.updater.download(r)?.let { if (app.updater.canInstall()) app.updater.install(it) else ctx.startActivity(app.updater.installPermissionIntent()) }
-            }
-        }) { Text("更新する") } },
-        dismissButton = { TextButton(onDone) { Text("あとで") } })
+    androidx.compose.runtime.LaunchedEffect(r.versionCode) {
+        val ok = app.updater.updateNow()
+        if (!ok) ctx.startActivity(app.updater.installPermissionIntent())   // allowed once, then it goes on by itself
+        onDone()
+    }
 }
 
 /** This version's changes: a row on the app screen, and a dialog once right after an update. */

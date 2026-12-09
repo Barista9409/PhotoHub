@@ -289,6 +289,30 @@ class Updater(private val app: PhotoHubApp) {
 
     fun onInstallFailed(message: String) { _state.value = State.Failed(message) }
 
+    /**
+     * One tap (or none, in the background): download if needed and install. Android asks once more only
+     * when PhotoHub is not yet the app that installed itself (e.g. right after an install from the
+     * browser); from then on it updates itself without asking. Returns false when the permission to
+     * install apps is missing (the caller opens that setting).
+     */
+    suspend fun updateNow(): Boolean {
+        val r = when (val x = state.value) {
+            is State.Ready -> { if (!canInstall()) return false; install(x.file); return true }
+            is State.Available -> x.release
+            else -> check() ?: return true
+        }
+        val f = (state.value as? State.Ready)?.file ?: download(r) ?: return true
+        if (!canInstall()) return false
+        install(f)
+        return true
+    }
+
+    /** After the app went to the background with a new version waiting: install it then (not while in use). */
+    fun installWhenAway(ctx: Context) {
+        WorkManager.getInstance(ctx).enqueueUniqueWork("photohub-update-away", androidx.work.ExistingWorkPolicy.REPLACE,
+            androidx.work.OneTimeWorkRequestBuilder<UpdateWorker>().setInitialDelay(1, TimeUnit.MINUTES).build())
+    }
+
     companion object {
         const val CHANNEL = "updates"
         const val NOTIFY_ID = 4201
@@ -354,5 +378,16 @@ class InstallResultReceiver : BroadcastReceiver() {
             else -> app.updater.onInstallFailed(
                 "インストールできません: " + (intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: "不明"))
         }
+    }
+}
+
+
+/** The app was replaced by a new version (it does not restart by itself): say so, a tap opens it. */
+class UpdatedReceiver : BroadcastReceiver() {
+    override fun onReceive(ctx: Context, intent: Intent) {
+        if (intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
+        val v = try { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName } catch (_: Exception) { "" }
+        Updater.notify(ctx, "PhotoHub を $v に更新しました", "タップして開く（変更点が出ます）",
+            Intent(ctx, MainActivity::class.java))
     }
 }
