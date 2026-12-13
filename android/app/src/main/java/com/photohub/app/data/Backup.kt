@@ -24,6 +24,7 @@ import com.photohub.app.data.db.DriveFile
 import com.photohub.app.data.db.LocalMedia
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -272,6 +273,15 @@ class BackupEngine(private val app: PhotoHubApp) {
     companion object {
         /** Set by the "止める" button; checked before every file. Turning a backup off also stops it. */
         val stopRequested = java.util.concurrent.atomic.AtomicBoolean(false)
+
+        /**
+         * One backup at a time in the whole app. The hourly run (BackupWorker.PERIODIC) and the "now" run
+         * (BackupWorker.ONCE) are separate WorkManager jobs, and runNow() can replace a "now" run that has just
+         * started; an upload already in flight is not interrupted by that. Two runs at once both saw the same
+         * photo as missing from Drive and uploaded it twice (seen on 2026-12-05 and 2026-12-12). A second run
+         * now waits, then starts from what the first one sent.
+         */
+        private val runLock = kotlinx.coroutines.sync.Mutex()
     }
 
     data class Result(val toNas: Int, val toDrive: Int, val removedFromDrive: Int, val message: String,
@@ -279,6 +289,9 @@ class BackupEngine(private val app: PhotoHubApp) {
 
     /** Phone photos are checked once, then the Synology and Google Drive parts run at the same time. */
     suspend fun run(progress: suspend (BackupStep) -> Unit = {}, isStopped: () -> Boolean = { false }): Result =
+        runLock.withLock { runAlone(progress, isStopped) }
+
+    private suspend fun runAlone(progress: suspend (BackupStep) -> Unit, isStopped: () -> Boolean): Result =
         withContext(Dispatchers.IO) {
             stopRequested.set(false)
             val s = app.prefs.current()
