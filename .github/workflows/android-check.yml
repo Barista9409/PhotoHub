@@ -1,0 +1,32 @@
+# Builds and tests the Android app on every branch except main, without signing or releasing,
+# so a fix can be checked before it goes to main (a push to main releases to the family's phones).
+name: Android check
+
+on:
+  push:
+    branches-ignore: [main]
+    paths:
+      - android/**
+      - .github/workflows/android-check.yml
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Compile and run unit tests
+        run: ./gradlew --no-daemon :app:compileDebugKotlin :app:testDebugUnitTest
