@@ -79,7 +79,7 @@ data class DateFixBody(val items: List<DateFixItem>)
 data class LogBatch(val device: String, val version: String, val items: List<com.photohub.app.data.AppLog.Item>)
 
 @Serializable
-data class LogSummary(val days: Int = 7, val devices: List<LogDevice> = emptyList(), val stops: List<LogGroup> = emptyList(),
+data class LogSummary(val since: Long = 0, val days: Int = 7, val devices: List<LogDevice> = emptyList(), val stops: List<LogGroup> = emptyList(),
                       val errors: List<LogGroup> = emptyList(), val timing: List<LogTiming> = emptyList())
 
 @Serializable
@@ -380,6 +380,7 @@ interface PhotoHubApi {
     @GET("api/aliases") suspend fun aliases(@Query("after") after: Long = 0): AliasList
     @POST("api/logs") suspend fun logs(@Body body: LogBatch): Map<String, Int>
     @GET("api/logs/summary") suspend fun logSummary(@Query("days") days: Int = 7): LogSummary
+    @POST("api/logs/reset") suspend fun logReset(): Map<String, Long>
     @GET("api/logs/detail") suspend fun logDetail(@Query("what") what: String, @Query("days") days: Int = 7): LogDetails
     @POST("api/thumbs") suspend fun thumbs(@Body body: HashesBody): ResponseBody
     @GET("api/similar") suspend fun similar(@Query("status") status: String = "open"): List<SimilarGroup>

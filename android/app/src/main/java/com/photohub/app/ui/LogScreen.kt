@@ -72,6 +72,27 @@ fun LogScreen() {
             }) { Text("まとめてコピー") }
             OutlinedButton({ msg = "読み込み中…"; refresh++ }) { Text("更新") }
         }
+        // after fixing something: count again from now (the records stay 14 days on the Synology)
+        val admin by androidx.compose.runtime.produceState(false) { value = try { app.net.api()?.me()?.admin == true } catch (_: Exception) { false } }
+        var askReset by remember { mutableStateOf(false) }
+        Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            Text(d?.since?.takeIf { it > 0 }?.let { "${when_(it)} から数えています" } ?: "この1週間の記録です",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+            if (admin) androidx.compose.material3.TextButton({ askReset = true }) { Text("ここから数え直す") }
+        }
+        if (askReset) androidx.compose.material3.AlertDialog(onDismissRequest = { askReset = false },
+            title = { Text("ここから数え直しますか？") },
+            text = { Text("今までの止まった・失敗した・時間がかかった記録を一覧から外し、これから起きた分だけを数えます。家族全員のスマホの分です。" +
+                "記録そのものは Synology に14日間残ります。") },
+            confirmButton = { androidx.compose.material3.TextButton({
+                askReset = false
+                scope.launch {
+                    msg = try { app.net.api()!!.logReset(); refresh++; "ここから数え直します" }
+                          catch (e: retrofit2.HttpException) { if (e.code() == 404) "Synology側が古い版です" else "できませんでした（HTTP ${e.code()}）" }
+                          catch (e: Exception) { "できませんでした（${e.message}）" }
+                }
+            }) { Text("数え直す") } },
+            dismissButton = { androidx.compose.material3.TextButton({ askReset = false }) { Text("やめる") } })
         msg?.let { Text(it, Modifier.padding(16.dp, 8.dp)) }
 
         // this phone's last stop, straight from the phone (also when the Synology cannot be reached)
@@ -193,6 +214,7 @@ private fun asText(d: LogSummary): String = buildString {
     d.devices.forEach { append("- ${it.device} v${it.version} 停止${it.stops} 失敗${it.errors} 最後${when_(it.last)}\n") }
     append("\n[止まった]\n")
     d.stops.forEach { append("- ${it.count}回 v${it.version} ${it.what}\n${it.sample.lines().take(12).joinToString("\n") { l -> "    $l" }}\n") }
+    if (d.since > 0) append("（${when_(d.since)} から数えています）\n")
     append("\n[失敗]\n")
     // with what it said last time (the reason: HTTP code, quota, time-out ...)
     d.errors.forEach { append("- ${it.count}回 ${it.what}" + it.sample.lines().firstOrNull()?.takeIf { s -> s.isNotBlank() }?.let { s -> "\n    ${s.take(160)}" }.orEmpty() + "\n") }

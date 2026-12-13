@@ -326,3 +326,18 @@ def test_server_failures_go_into_the_error_record(settings, db, monkeypatch):
     # each time it happened, with the whole message
     d = c.get("/api/logs/detail", params={"what": errs[0]["what"]}, headers={"Authorization": f"Bearer {tr}"}).json()["items"]
     assert len(d) == 1 and "ZeroDivisionError" in d[0]["msg"] and d[0]["device"] == "Synology・サーバー"
+
+
+def test_error_record_counts_again_from_a_reset(settings, db):
+    from photohub import applog
+    reo, tr = add_user(db, settings, "reo", admin=True)
+    c = TestClient(create_app(settings, db))
+    h = {"Authorization": f"Bearer {tr}"}
+    applog.store(settings, "reo", "phone", "0.1", [{"kind": "error", "name": "old failure"}])
+    assert [e["what"] for e in c.get("/api/logs/summary", headers=h).json()["errors"]] == ["old failure"]
+    import time
+    time.sleep(0.01)
+    assert c.post("/api/logs/reset", headers=h).json()["since"] > 0
+    time.sleep(0.01)
+    applog.store(settings, "reo", "phone", "0.2", [{"kind": "error", "name": "new failure"}])
+    assert [e["what"] for e in c.get("/api/logs/summary", headers=h).json()["errors"]] == ["new failure"]

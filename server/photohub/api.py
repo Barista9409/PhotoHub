@@ -1066,6 +1066,14 @@ def create_app(settings: Settings, db: Database) -> FastAPI:
         from . import applog
         return applog.summary(settings, max(1, min(days, 14)), None if user.is_admin else user.name)
 
+    @app.post("/api/logs/reset")
+    def logs_reset(user: User = Depends(auth)) -> dict:
+        """Count again from now (administrators: the whole family's record)."""
+        from . import applog
+        if not user.is_admin:
+            raise HTTPException(403, "administrators only")
+        return {"since": applog.reset(settings)}
+
     @app.get("/api/logs/detail")
     def logs_detail(what: str, days: int = 7, user: User = Depends(auth)) -> dict:
         """One item of the record, every time it happened (newest first) with its whole message."""

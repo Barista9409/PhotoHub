@@ -46,8 +46,23 @@ def store(settings: Settings, user: str, device: str, version: str, items: list[
     return n
 
 
+def reset(settings: Settings) -> int:
+    """「ここから数え直す」: the summary leaves out what came before now. The records themselves stay
+    (14 days), so a problem can still be traced back on the Synology."""
+    at = int(datetime.now(timezone.utc).timestamp() * 1000)
+    (_dir(settings) / "since.txt").write_text(str(at))
+    return at
+
+
+def reset_at(settings: Settings) -> int:
+    try:
+        return int((_dir(settings) / "since.txt").read_text().strip())
+    except (OSError, ValueError):
+        return 0
+
+
 def _records(settings: Settings, days: int, user: str | None):
-    since = int((datetime.now(timezone.utc) - timedelta(days=days)).timestamp() * 1000)
+    since = max(int((datetime.now(timezone.utc) - timedelta(days=days)).timestamp() * 1000), reset_at(settings))
     for f in sorted(_dir(settings).glob("*.jsonl")):
         for line in f.read_text(encoding="utf-8", errors="replace").splitlines():
             try:
@@ -101,6 +116,7 @@ def summary(settings: Settings, days: int = 7, user: str | None = None) -> dict:
                      for k, v in times.items()), key=lambda t: -t["p95"])
     return {
         "days": days,
+        "since": reset_at(settings),
         "devices": sorted(devices.values(), key=lambda d: -d["last"]),
         "stops": sorted(stops.values(), key=lambda g: (-g["count"], -g["last"])),
         "errors": sorted(errors.values(), key=lambda g: (-g["count"], -g["last"]))[:30],
