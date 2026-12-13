@@ -202,6 +202,23 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
             WorkManager.getInstance(ctx).enqueueUniquePeriodicWork(PERIODIC, ExistingPeriodicWorkPolicy.UPDATE, req)
         }
 
+        /** Last time the app coming to the front asked for a sync (see [runOnOpen]). */
+        @Volatile private var lastOpenSync = 0L
+
+        /** True when an opening of the app should fetch what is new again: at most once a minute,
+         *  so switching back and forth between apps does not start a sync every few seconds. */
+        fun openSyncDue(now: Long, last: Long, gapMs: Long = 60_000L): Boolean = last == 0L || now - last >= gapMs
+
+        /** The app came to the front (started, or brought back from the recent apps): fetch what is new,
+         *  e.g. an album someone just shared with the family. Before, only a fresh start of the app did this,
+         *  so a phone that kept PhotoHub in the background saw a shared album hours later. */
+        fun runOnOpen(ctx: Context) {
+            val now = System.currentTimeMillis()
+            if (!openSyncDue(now, lastOpenSync)) return
+            lastOpenSync = now
+            runNow(ctx, light = true)
+        }
+
         fun runNow(ctx: Context, light: Boolean = false) {
             val wm = WorkManager.getInstance(ctx)
             val req = OneTimeWorkRequestBuilder<SyncWorker>()

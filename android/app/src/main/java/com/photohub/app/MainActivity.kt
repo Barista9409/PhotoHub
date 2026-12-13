@@ -98,6 +98,9 @@ class MainActivity : ComponentActivity() {
         val app = application as PhotoHubApp
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
+                // every time the app comes to the front (not only a fresh start): what is new on the NAS,
+                // e.g. an album just shared with the family
+                if (app.prefs.current().configured) com.photohub.app.data.SyncWorker.runOnOpen(app)
                 UiState.refreshBase(app, force = true)
                 app.indexer.scan()
                 app.updater.check()
@@ -135,8 +138,8 @@ private fun Root(app: PhotoHubApp, openUpdate: Boolean = false, setupLink: Strin
         perms.launch(if (Build.VERSION.SDK_INT >= 33) wanted + Manifest.permission.POST_NOTIFICATIONS else wanted)
         if (!app.prefs.current().configured) nav.navigate("setup")
         else {
-            // fetch what is new on the NAS (photos Synology Photos backed up, Takeout, other phones)
-            com.photohub.app.data.SyncWorker.runNow(app, light = true)
+            // what is new on the NAS (photos Synology Photos backed up, Takeout, other phones) is fetched
+            // each time the app comes to the front (MainActivity.onCreate, SyncWorker.runOnOpen)
             // and whether a new version of the app is out (only a small check; the banner offers it)
             app.scope.launch { try { app.updater.check() } catch (_: Exception) {} }
             if (openUpdate) nav.navigate("account")
