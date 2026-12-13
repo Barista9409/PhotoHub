@@ -84,6 +84,7 @@ class PhotoHubApp : Application(), Configuration.Provider, SingletonImageLoader.
         Updater.schedule(this)
         com.photohub.app.data.BackupWorker.schedule(this)
         com.photohub.app.data.NewMediaWorker.watch(this)
+        com.photohub.app.data.LogExportWorker.schedule(this)   // the error record to Drive, for the weekly Claude task
         com.photohub.app.data.MemoriesWorker.schedule(this)   // 「◯年前の今日」, the widget, the weekly report   // send new photos minutes after they are taken
         WorkManager.getInstance(this).enqueueUniquePeriodicWork(
             "photohub-local-index", ExistingPeriodicWorkPolicy.KEEP,

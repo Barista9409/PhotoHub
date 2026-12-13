@@ -79,6 +79,10 @@ fun LogScreen() {
             Text(d?.since?.takeIf { it > 0 }?.let { "${when_(it)} から数えています" } ?: "この1週間の記録です",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
             if (admin) androidx.compose.material3.TextButton({ askReset = true }) { Text("ここから数え直す") }
+            if (admin) androidx.compose.material3.TextButton({
+                com.photohub.app.data.LogExportWorker.runNow(ctx)
+                msg = "Googleドライブに「PhotoHub-エラーの記録.txt」として書き出します（毎日も自動で書き出し、週に1回 Claude が読んで直します）"
+            }) { Text("ドライブへ") }
         }
         if (askReset) androidx.compose.material3.AlertDialog(onDismissRequest = { askReset = false },
             title = { Text("ここから数え直しますか？") },
@@ -209,7 +213,7 @@ private fun sec(ms: Long) = if (ms < 1000) "$ms ms" else "%.1f 秒".format(ms / 
 private fun when_(ms: Long): String = if (ms <= 0) "?" else
     Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).let { "%d/%d %d:%02d".format(it.monthValue, it.dayOfMonth, it.hour, it.minute) }
 
-private fun asText(d: LogSummary): String = buildString {
+fun asText(d: LogSummary): String = buildString {
     append("PhotoHub エラーの記録（${d.days}日間）\n\n[スマホ]\n")
     d.devices.forEach { append("- ${it.device} v${it.version} 停止${it.stops} 失敗${it.errors} 最後${when_(it.last)}\n") }
     append("\n[止まった]\n")

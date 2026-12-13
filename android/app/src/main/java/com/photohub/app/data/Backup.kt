@@ -89,6 +89,25 @@ class DriveClient(private val app: PhotoHubApp) {
 
     @Volatile private var checkedFolder: String? = null   // looked at once per run of the app, not per photo
 
+    /**
+     * A text file of this app's in the top of the person's Drive, replaced each time (one file, not one per
+     * day). Used for the error record that Claude reads to improve PhotoHub every week.
+     */
+    suspend fun putText(token: String, name: String, text: String, idKey: String): String = withContext(Dispatchers.IO) {
+        val p = app.getSharedPreferences("photohub_drive_text", android.content.Context.MODE_PRIVATE)
+        fun upload(id: String) = call(token, Request.Builder().url("$UPLOAD/files/$id?uploadType=media&fields=id")
+            .patch(text.toRequestBody("text/plain; charset=UTF-8".toMediaType())))
+        p.getString(idKey, null)?.let { id ->
+            try { upload(id); return@withContext id } catch (e: Exception) { if ("HTTP 404" !in (e.message ?: "")) throw e }
+        }
+        val meta = """{"name":${Json.encodeToString(kotlinx.serialization.serializer<String>(), name)},"mimeType":"text/plain"}"""
+        val id = (json.parseToJsonElement(call(token, Request.Builder().url("$API/files?fields=id")
+            .post(meta.toRequestBody("application/json".toMediaType())))) as JsonObject)["id"]!!.jsonPrimitive.content
+        upload(id)
+        p.edit().putString(idKey, id).apply()
+        id
+    }
+
     suspend fun folderId(token: String): String = withContext(Dispatchers.IO) {
         app.prefs.driveFolder()?.let { id ->
             if (id == checkedFolder) return@withContext id
