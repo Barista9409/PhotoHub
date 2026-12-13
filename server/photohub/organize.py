@@ -537,17 +537,22 @@ def measure_sharpness(db: Database, settings: Settings, seconds: float = 300) ->
         if not todo:
             break
         done_any = False
-        with db.session() as s:
-            for mid, h in todo:
-                t = derivatives.path_for(settings, "thumb", h)
-                if not t.exists():
-                    continue   # no thumbnail yet: measured on a later run, once it is made
-                val = sharpness(t)
-                kv_set(s, f"sharp:{mid}", "" if val is None else f"{val:.1f}")
-                n += 1
-                done_any = True
-                if time.monotonic() >= end:
-                    break
+        # measure first (seconds of work), then write in one short moment: the database is not held meanwhile
+        vals: list[tuple[int, str]] = []
+        for mid, h in todo:
+            t = derivatives.path_for(settings, "thumb", h)
+            if not t.exists():
+                continue   # no thumbnail yet: measured on a later run, once it is made
+            val = sharpness(t)
+            vals.append((mid, "" if val is None else f"{val:.1f}"))
+            n += 1
+            done_any = True
+            if time.monotonic() >= end:
+                break
+        if vals:
+            with db.session() as s:
+                for mid, v in vals:
+                    kv_set(s, f"sharp:{mid}", v)
         if not done_any:
             break
     return n

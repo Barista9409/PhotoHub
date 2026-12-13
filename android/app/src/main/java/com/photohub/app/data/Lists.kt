@@ -1,6 +1,7 @@
 package com.photohub.app.data
 
 import com.photohub.app.data.db.Timeline
+import kotlinx.coroutines.sync.withLock
 import android.content.Context
 import com.photohub.app.data.db.AlbumWithCount
 import com.photohub.app.data.db.AppDb
@@ -39,20 +40,39 @@ class Lists(ctx: Context, db: AppDb, scope: CoroutineScope) {
     private val dao = db.media()
     private val cache = TimelineCache(File(ctx.filesDir, "timeline.bin"))
 
+    // The four tables, read once and used for both lists (マイフォト and ファミリー) when both rebuild together
+    private val partsLock = kotlinx.coroutines.sync.Mutex()
+    @Volatile private var parts: Pair<Long, com.photohub.app.data.db.TimelineParts>? = null
+    private suspend fun freshParts(): com.photohub.app.data.db.TimelineParts = partsLock.withLock {
+        parts?.takeIf { System.currentTimeMillis() - it.first < 3_000 }?.second
+            ?: dao.timelineParts().also { parts = System.currentTimeMillis() to it }
+    }
+
+    /** A rebuilt list keeps the item objects of the last one where nothing changed: one copy in memory, not two. */
+    private fun reuse(prev: List<TimelineItem>?, next: List<TimelineItem>): List<TimelineItem> {
+        if (prev.isNullOrEmpty()) return next
+        val old = HashMap<String, TimelineItem>(prev.size * 2).apply { prev.forEach { put(it.itemKey, it) } }
+        return next.map { n -> old[n.itemKey]?.takeIf { it == n } ?: n }
+    }
+    @Volatile private var lastMine: List<TimelineItem>? = null
+    @Volatile private var lastFamily: List<TimelineItem>? = null
+
     val timeline: StateFlow<List<TimelineItem>?> = flow {
         val t0 = System.currentTimeMillis()
         cache.read()?.let { AppLog.time("写真一覧（保存分を読む）", System.currentTimeMillis() - t0); emit(it) }
         var first = true
         emitAll(db.watch("remote_media", "local_media", "drive_file", "remote_alias") {
-            AppLog.timed("写真一覧（読み直し）") {
-                Timeline.build(dao.timelineParts(), setOf("mine", "minefam"), withPhoneAndDrive = true)
+            AppLog.timed("写真一覧（作り直し・v0.53.2〜）") {
+                reuse(lastMine, Timeline.build(freshParts(), setOf("mine", "minefam"), withPhoneAndDrive = true)).also { lastMine = it }
             }
         }.onEach {
-            if (first) { first = false; AppLog.time("写真一覧（データベース・${it.size / 1000}千件台）", System.currentTimeMillis() - t0) }
+            if (first) { first = false; AppLog.time("写真一覧（起動から・${it.size / 1000}千件台・v0.53.2〜）", System.currentTimeMillis() - t0) }
             cache.write(it)
         })
     }.distinctUntilChanged().keepGoing().flowOn(Dispatchers.IO).stateIn(scope, SharingStarted.Eagerly, null)
-    val shared: StateFlow<List<TimelineItem>?> = db.watch("remote_media", "local_media", "drive_file", "remote_alias") { Timeline.build(dao.timelineParts(), setOf("shared", "family", "minefam", "granted"), withPhoneAndDrive = false) }
+    val shared: StateFlow<List<TimelineItem>?> = db.watch("remote_media", "local_media", "drive_file", "remote_alias") {
+        reuse(lastFamily, Timeline.build(freshParts(), setOf("shared", "family", "minefam", "granted"), withPhoneAndDrive = false)).also { lastFamily = it }
+    }
         .stateIn(scope, SharingStarted.Eagerly, null)
     val sharedFolders: StateFlow<List<FolderOf>?> = dao.sharedFolders().calm().stateIn(scope, SharingStarted.Eagerly, null)
     val albums: StateFlow<List<AlbumWithCount>?> = db.watch("album", "album_media", "remote_media") { dao.albumsNow() }

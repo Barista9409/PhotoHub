@@ -911,7 +911,7 @@ fun ServerVersionRow() {
         server = "${name(mine)}（最新か確認中…）"
         // 2) the newest one published
         val latest = try { kotlinx.coroutines.withTimeoutOrNull(15_000) { app.updater.latestServer() } }
-            catch (e: Throwable) { com.photohub.app.data.AppLog.error("Synology側の最新版", e); null }
+            catch (e: Throwable) { if (e !is kotlinx.coroutines.CancellationException) com.photohub.app.data.AppLog.error("Synology側の最新版", e); null }
         server = when {
             latest == null -> "${name(mine)}（最新か確かめられませんでした。押すともう一度）"
             mine.sha == latest.sha -> "最新です（${name(latest)}）"

@@ -599,6 +599,6 @@ private object RowsMemo {
     @Synchronized fun put(items: List<TimelineItem>, group: Any?, rows: List<Any>) {
         entries.removeAll { it.group == group && it.items.size == items.size && it.items == items }
         entries.addFirst(Entry(items, group, rows))
-        while (entries.size > 6) entries.removeLast()
+        while (entries.size > 2) entries.removeLast()   // each holds a whole list: keep few (memory)
     }
 }

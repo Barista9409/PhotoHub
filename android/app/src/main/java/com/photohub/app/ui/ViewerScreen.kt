@@ -387,7 +387,9 @@ fun VideoPlayer(app: PhotoHubApp, item: TimelineItem, base: String?) {
         }
     }
     val player = remember(item.itemKey) { ExoPlayer.Builder(ctx).build() }
-    androidx.compose.runtime.LaunchedEffect(item.itemKey, at, sources) {
+    // `ready` too: when no ready copy exists the list of places stays the same, and without it as a key the
+    // player was never started (the video stayed on 「状態=1」 = idle - the 「動画が始まらない」 records)
+    androidx.compose.runtime.LaunchedEffect(item.itemKey, at, sources, ready) {
         if (ready == null) return@LaunchedEffect   // still asking whether a ready copy exists
         var uri = sources.getOrNull(at) ?: run { error = "再生できる場所がありません（Synologyにつながっていないかもしれません）"; return@LaunchedEffect }
         error = null

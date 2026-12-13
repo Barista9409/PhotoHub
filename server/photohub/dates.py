@@ -94,6 +94,7 @@ def repair(db: Database, settings: Settings, owner_ids: set[int | None] | None =
                 touch_media(s, m)
                 fixed_name += 1
                 continue
+            s.commit()   # before the slow look inside the file (exiftool): phones writing meanwhile are not kept waiting
             checked = kv_get(s, f"noclue:{m.id}") is not None   # looked inside before: do not run exiftool again
             inside = None if checked else date_inside(settings, Path(m.nas_path))
             if inside is not None and (m.taken_at is None or inside - timedelta(minutes=tz) < m.taken_at - timedelta(days=1)):
