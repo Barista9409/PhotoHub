@@ -101,6 +101,8 @@ class MainActivity : ComponentActivity() {
                 // every time the app comes to the front (not only a fresh start): what is new on the NAS,
                 // e.g. an album just shared with the family
                 if (app.prefs.current().configured) com.photohub.app.data.SyncWorker.runOnOpen(app)
+                // the error record to Drive, when the daily run has not managed it for about a day
+                if (app.prefs.current().configured) com.photohub.app.data.LogExportWorker.runIfDue(app)
                 UiState.refreshBase(app, force = true)
                 app.indexer.scan()
                 app.updater.check()

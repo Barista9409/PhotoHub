@@ -84,6 +84,15 @@ fun LogScreen() {
                 msg = "Googleドライブに「PhotoHub-エラーの記録.txt」として書き出します（毎日も自動で書き出し、週に1回 Claude が読んで直します）"
             }) { Text("ドライブへ") }
         }
+        // when the daily export last reached Drive, and why the last try did not (instead of a silent gap)
+        if (admin) {
+            val ex = remember(refresh, msg) { com.photohub.app.data.LogExportState(ctx) }
+            Text("ドライブへの毎日の書き出し：" + (if (ex.okAt > 0) "最後 ${when_(ex.okAt)}" else "まだ書き出していません") +
+                (ex.why?.let { "\n前回の試し ${when_(ex.tryAt)}：$it" } ?: ""),
+                style = MaterialTheme.typography.bodySmall,
+                color = if (ex.why != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 16.dp))
+        }
         if (askReset) androidx.compose.material3.AlertDialog(onDismissRequest = { askReset = false },
             title = { Text("ここから数え直しますか？") },
             text = { Text("今までの止まった・失敗した・時間がかかった記録を一覧から外し、これから起きた分だけを数えます。家族全員のスマホの分です。" +
