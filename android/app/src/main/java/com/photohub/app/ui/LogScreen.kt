@@ -81,13 +81,15 @@ fun LogScreen() {
             if (admin) androidx.compose.material3.TextButton({ askReset = true }) { Text("ここから数え直す") }
             if (admin) androidx.compose.material3.TextButton({
                 com.photohub.app.data.LogExportWorker.runNow(ctx)
-                msg = "Googleドライブに「PhotoHub-エラーの記録.txt」として書き出します（毎日も自動で書き出し、週に1回 Claude が読んで直します）"
+                msg = "Googleドライブに「PhotoHub-エラーの記録.txt」として書き出します（新しいエラーがあった日は自動でも書き出し、週に1回 Claude が読んで直します）"
             }) { Text("ドライブへ") }
         }
-        // when the daily export last reached Drive, and why the last try did not (instead of a silent gap)
+        // when the daily export last reached Drive, last found nothing new, or why the last try did not
         if (admin) {
             val ex = remember(refresh, msg) { com.photohub.app.data.LogExportState(ctx) }
-            Text("ドライブへの毎日の書き出し：" + (if (ex.okAt > 0) "最後 ${when_(ex.okAt)}" else "まだ書き出していません") +
+            Text("ドライブへの書き出し（新しいエラーがあった日だけ1日1回）：" +
+                (if (ex.okAt > 0) "最後 ${when_(ex.okAt)}" else "まだ書き出していません") +
+                (if (ex.quietAt > ex.okAt) "\n${when_(ex.quietAt)} に確認：新しいエラーはありませんでした" else "") +
                 (ex.why?.let { "\n前回の試し ${when_(ex.tryAt)}：$it" } ?: ""),
                 style = MaterialTheme.typography.bodySmall,
                 color = if (ex.why != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,

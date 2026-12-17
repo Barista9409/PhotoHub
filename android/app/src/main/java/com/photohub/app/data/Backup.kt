@@ -487,12 +487,10 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
             }
             app.prefs.setLastBackup(System.currentTimeMillis(), "${r.message}：" + parts.joinToString("・"))
             SyncWorker.runNow(applicationContext)  // marks (NAS / Drive) refresh
-            LogExportWorker.runIfDue(applicationContext)   // the daily error record, if the daily run was held back
             androidx.work.ListenableWorker.Result.success()
         } catch (e: Exception) {
             if (e !is kotlinx.coroutines.CancellationException) AppLog.error("バックアップ", e)   // stopped by Android (a newer run took over): not a failure
             app.prefs.setLastBackup(System.currentTimeMillis(), "失敗: ${e.message?.take(120)}")
-            LogExportWorker.runIfDue(applicationContext)
             androidx.work.ListenableWorker.Result.retry()
         }
     }

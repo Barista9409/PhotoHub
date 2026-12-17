@@ -14,7 +14,7 @@ import java.time.format.DateTimeFormatter
 import java.util.concurrent.TimeUnit
 
 /**
- * Once a day, on the administrator's phone: the family's error record (from the Synology, which only the
+ * Once a day, on the administrator's phone, and only when something new went wrong since the last export: the family's error record (from the Synology, which only the
  * home network / Tailscale can reach) goes to「PhotoHub-エラーの記録.txt」in the administrator's Google Drive,
  * where the weekly Claude task reads it, finds the causes and improves PhotoHub.
  * Each item comes with its latest occurrences in full (which phone, which version, the message).
@@ -23,12 +23,13 @@ class LogExportWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(
     override suspend fun doWork(): Result {
         val app = applicationContext as PhotoHubApp
         val st = LogExportState(app)
-        // Drive not connected on this phone: nothing to do (asked again after a day, see runIfDue)
-        if (!app.prefs.current().backupDrive) { st.skip("このスマホはドライブにつながっていません", DAY_MS); return Result.success() }
+        if (!app.prefs.current().backupDrive) return Result.success()   // Drive not connected on this phone
         val api = app.net.api() ?: run { st.tried("Synologyにつながりません"); return Result.retry() }
         return try {
-            if (api.me().admin != true) { st.skip("管理者のスマホではありません", 7 * DAY_MS); return Result.success() }
+            if (api.me().admin != true) return Result.success()
             val d = api.logSummary(7)
+            val newest = (d.stops.map { it.last } + d.errors.map { it.last }).maxOrNull() ?: 0L
+            if (!inputData.getBoolean(MANUAL, false) && !hasNew(newest, st.okAt)) { st.quiet(); return Result.success() }
             val text = buildString {
                 append("PhotoHub エラーの記録（自動で書き出し ${LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))}）\n\n")
                 append(com.photohub.app.ui.asText(d))
@@ -53,36 +54,20 @@ class LogExportWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(
     }
 
     companion object {
-        const val DAY_MS = 24 * 60 * 60 * 1000L
         private const val NOW = "photohub-log-export-now"
+        private const val MANUAL = "manual"
 
         /**
-         * True when the record should go to Drive again outside the daily run: the last good export is about
-         * a day old (23 h, so the daily run at the usual hour is not doubled), nothing was tried in the last
-         * hour (the worker itself retries while the Synology cannot be reached), and this phone is not one
-         * that was found to have nothing to export (not the administrator / no Drive) a short while ago.
+         * The daily run writes only when something new went wrong since the last time the record reached
+         * Drive (a stop or an error newer than that), so a quiet day sends nothing. The button always writes.
          */
-        fun exportDue(now: Long, lastOk: Long, lastTry: Long, skipUntil: Long,
-                      gapMs: Long = 23 * 60 * 60 * 1000L, retryGapMs: Long = 60 * 60 * 1000L): Boolean =
-            now >= skipUntil && (lastOk == 0L || now - lastOk >= gapMs) && (lastTry == 0L || now - lastTry >= retryGapMs)
-
-        /**
-         * Catch-up for the daily run: Android can hold a periodic job back for days (battery saving, the
-         * Synology not reachable at that hour). Called when the app comes to the front and after each
-         * backup run, so the record still reaches Drive about once a day.
-         */
-        fun runIfDue(ctx: Context) {
-            val st = LogExportState(ctx)
-            if (!exportDue(System.currentTimeMillis(), st.okAt, st.tryAt, st.skipUntil)) return
-            WorkManager.getInstance(ctx).enqueueUniqueWork(NOW, androidx.work.ExistingWorkPolicy.KEEP,
-                androidx.work.OneTimeWorkRequestBuilder<LogExportWorker>()
-                    .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()).build())
-        }
+        fun hasNew(newest: Long, lastOk: Long): Boolean = newest > 0L && newest > lastOk
 
         /** Now (the button on エラーの記録), not waiting for the daily run. */
         fun runNow(ctx: Context) {
             WorkManager.getInstance(ctx).enqueueUniqueWork(NOW, androidx.work.ExistingWorkPolicy.REPLACE,
                 androidx.work.OneTimeWorkRequestBuilder<LogExportWorker>()
+                    .setInputData(androidx.work.workDataOf(MANUAL to true))
                     .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()).build())
         }
 
@@ -95,19 +80,18 @@ class LogExportWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(
 }
 
 /**
- * When the error record last reached Drive from this phone, and why the last try did not (shown on the
- * エラーの記録 screen, so a stopped export is seen instead of silently missing).
+ * When the error record last reached Drive from this phone, when the daily run last found nothing new,
+ * and why the last try did not write (shown on the エラーの記録 screen, so a stopped export is seen).
  */
 class LogExportState(ctx: Context) {
     private val p = ctx.applicationContext.getSharedPreferences("photohub_log_export", Context.MODE_PRIVATE)
     val okAt: Long get() = p.getLong("ok_at", 0L)
+    val quietAt: Long get() = p.getLong("quiet_at", 0L)
     val tryAt: Long get() = p.getLong("try_at", 0L)
-    val skipUntil: Long get() = p.getLong("skip_until", 0L)
-    /** Why the last try (after the last good export) did not write, or null. */
-    val why: String? get() = p.getString("why", null)?.takeIf { tryAt > okAt }
+    /** Why the last try (after the last good export or quiet check) did not write, or null. */
+    val why: String? get() = p.getString("why", null)?.takeIf { tryAt > maxOf(okAt, quietAt) }
 
-    fun ok() { val now = System.currentTimeMillis(); p.edit().putLong("ok_at", now).putLong("try_at", now).remove("why").putLong("skip_until", 0L).apply() }
+    fun ok() { p.edit().putLong("ok_at", System.currentTimeMillis()).remove("why").apply() }
+    fun quiet() { p.edit().putLong("quiet_at", System.currentTimeMillis()).remove("why").apply() }
     fun tried(why: String) { p.edit().putLong("try_at", System.currentTimeMillis()).putString("why", why).apply() }
-    fun skip(why: String, forMs: Long) { val now = System.currentTimeMillis()
-        p.edit().putLong("try_at", now).putString("why", why).putLong("skip_until", now + forMs).apply() }
 }
