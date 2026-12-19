@@ -377,6 +377,7 @@ def pull(db: Database, settings: Settings, user: User) -> dict:
                               owner_id=None if shared else user.id, synology_album_id=aid)
                     s.add(a)
                     s.flush()
+                changed = a.name != (alb.get("name") or a.name)
                 a.name = alb.get("name") or a.name
                 want: set[int] = set()
                 for it in _list_all(ses, "SYNO.Foto.Browse.Item", "list", album_id=aid):
@@ -390,10 +391,13 @@ def pull(db: Database, settings: Settings, user: User) -> dict:
                 for mid in want - set(have):
                     s.add(AlbumItem(album_id=a.id, media_id=mid, synced=True))
                     touch_media(s, s.get(Media, mid))
+                    changed = True
                 for mid in set(have) - want:
                     s.delete(have[mid])
                     touch_media(s, s.get(Media, mid))
-                _bump(s, a)
+                    changed = True
+                if changed:   # rev is 「最近使った順」 on the phones: only a real change moves an album up
+                    _bump(s, a)
                 stats["albums"] += 1
                 stats["matched"] += len(want)
             # albums deleted in Synology Photos
@@ -525,4 +529,20 @@ def add_waiting(db: Database, settings: Settings) -> int:
             n += change(db, settings, u, aid, add=hashes, remove=[])
         except AlbumError:
             pass   # the album was deleted meanwhile
+    return n
+
+
+def reset_album_revs(db: Database) -> int:
+    """Once: an older version marked every Synology Photos album as changed on each sync, so
+    「最近使った順」 came out in Synology's list order. The albums people made start again in the
+    order they were made (the newest first); real changes move them up from now on."""
+    from .autoalbums import AUTO_ORIGINS
+    with db.session() as s:
+        if kv_get(s, "album_rev_v1"):
+            return 0
+        n = 0
+        for a in s.execute(select(Album).where(Album.origin.not_in(list(AUTO_ORIGINS))).order_by(Album.id)).scalars():
+            a.rev = next_rev(s)
+            n += 1
+        kv_set(s, "album_rev_v1", "1")
     return n

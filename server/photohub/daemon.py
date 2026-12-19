@@ -152,7 +152,8 @@ class Service:
     def job_dup_restore(self) -> None:
         """Once after the duplicate keep rule changed: the files the old rule moved go back, then the list
         is made again with the new rule."""
-        from . import organize
+        from . import albums, organize
+        albums.reset_album_revs(self.db)
         if organize.restore_removed_duplicates(self.db, self.s) >= 0:
             organize.refresh_duplicates(self.db, self.s)
 

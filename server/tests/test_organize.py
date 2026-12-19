@@ -357,3 +357,22 @@ def test_albums_carry_when_they_last_changed(settings, db):
     page = c.get("/api/sync", headers=h).json()
     revs = {x["id"]: x["rev"] for x in page["albums"]}
     assert revs[a] > revs[b]
+
+
+def test_album_order_starts_again_newest_made_first(settings, db):
+    """Once: albums whose rev an older Synology sync kept bumping start again in the order they were made."""
+    from photohub import albums
+    from photohub.db import Album
+    reo, _ = add_user(db, settings, "reo")
+    with db.session() as s:
+        ids = []
+        for i, rev in enumerate([900, 500, 100]):   # oldest made = most recently bumped
+            a = Album(name=f"a{i}", origin="synology", owner_id=reo.id, rev=rev)
+            s.add(a)
+            s.flush()
+            ids.append(a.id)
+    assert albums.reset_album_revs(db) == 3
+    with db.session() as s:
+        revs = [s.get(Album, i).rev for i in ids]
+    assert revs[0] < revs[1] < revs[2]
+    assert albums.reset_album_revs(db) == 0   # only once
