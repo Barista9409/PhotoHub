@@ -1045,7 +1045,8 @@ def create_app(settings: Settings, db: Database) -> FastAPI:
                     ("minefam" if m.family_shared else "mine") if m.owner_id == user.id
                     else ("family" if m.family_shared else "granted")),
             } for m in rows]
-            albums = [{"id": a.id, "name": a.name, "origin": a.origin, "shared": a.owner_id is None}
+            # rev: when the album last changed (made, renamed, photos added) - 「最近使った順」 on the phones
+            albums = [{"id": a.id, "name": a.name, "origin": a.origin, "shared": a.owner_id is None, "rev": a.rev or 0}
                       for a in s.execute(select(Album).where(album_visible(user)).order_by(Album.id)).scalars()]
             import hashlib
             tag = hashlib.sha1(json.dumps(albums, ensure_ascii=False).encode()).hexdigest()[:16]

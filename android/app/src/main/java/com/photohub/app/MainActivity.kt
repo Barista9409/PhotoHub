@@ -199,7 +199,8 @@ private fun Root(app: PhotoHubApp, openUpdate: Boolean = false, setupLink: Strin
                 composable("timeline") {
                     com.photohub.app.ui.PhotosHome(open,
                         onAlbum = { id, name -> nav.navigate("album/$id/${URLEncoder.encode(name, "UTF-8")}") },
-                        onFolder = { b -> nav.navigate("folder/${URLEncoder.encode(b, "UTF-8")}") })
+                        onFolder = { b -> nav.navigate("folder/${URLEncoder.encode(b, "UTF-8")}") },
+                        onNewAlbum = { id -> nav.navigate("pick/$id") })
                 }
                 composable("albums") {
                     AlbumsScreen(onAlbum = { id, name -> nav.navigate("album/$id/${URLEncoder.encode(name, "UTF-8")}") },
@@ -218,7 +219,8 @@ private fun Root(app: PhotoHubApp, openUpdate: Boolean = false, setupLink: Strin
                 composable("map") { MapScreen(open) }
                 composable("search") { SearchScreen(open) { id, name -> nav.navigate("album/$id/${URLEncoder.encode(name, "UTF-8")}") } }
                 composable("shared") {
-                    com.photohub.app.ui.SharedScreen(onAlbum = { id, name -> nav.navigate("album/$id/${URLEncoder.encode(name, "UTF-8")}") }, onOpen = open)
+                    com.photohub.app.ui.SharedScreen(onAlbum = { id, name -> nav.navigate("album/$id/${URLEncoder.encode(name, "UTF-8")}") }, onOpen = open,
+                        onNewAlbum = { id -> nav.navigate("pick/$id") })
                 }
                 composable("account") {
                     com.photohub.app.ui.AccountHub(open = { d -> nav.navigate(d.route) },

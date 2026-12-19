@@ -49,7 +49,9 @@ data class PlaceCount(val place: String, val n: Int, val hash: String)
 data class FolderOf(val hash: String, val folder: String, val takenAt: Long)
 
 @Entity(tableName = "album")
-data class AlbumRow(@PrimaryKey val id: Long, val name: String, val origin: String, val shared: Boolean = false)
+data class AlbumRow(@PrimaryKey val id: Long, val name: String, val origin: String, val shared: Boolean = false,
+                    /** when it last changed on the Synology (made, renamed, photos added): 「最近使った順」 */
+                    @androidx.room.ColumnInfo(defaultValue = "0") val rev: Long = 0)
 
 @Entity(tableName = "album_media", primaryKeys = ["albumId", "hash"], indices = [Index("hash")])
 data class AlbumMedia(val albumId: Long, val hash: String)
@@ -176,7 +178,9 @@ data class AlbumMember(val albumId: Long, val hash: String)
 data class AlbumWithCount(val id: Long, val name: String, val origin: String, val count: Int, val coverHash: String?,
                           val shared: Boolean = false,
                           /** when its newest photo was taken (「最近のアルバム」) */
-                          val latest: Long? = null)
+                          val latest: Long? = null,
+                          /** when it last changed (「自分で作ったアルバム」 are shown most recently used first) */
+                          val rev: Long = 0)
 
 data class GeoPoint(val itemKey: String, val hash: String?, val localUri: String?, val lat: Double, val lon: Double, val takenAt: Long)
 
@@ -242,7 +246,7 @@ interface MediaDao {
     fun sharedFolders(): Flow<List<FolderOf>>
 
     @Transaction   // big lists: one consistent snapshot, never a half-changed read
-    @Query("""SELECT a.id AS id, a.name AS name, a.origin AS origin, COUNT(r.hash) AS count, a.shared AS shared,
+    @Query("""SELECT a.id AS id, a.name AS name, a.origin AS origin, COUNT(r.hash) AS count, a.shared AS shared, a.rev AS rev,
               MAX(r.takenAt) AS latest,
               (SELECT am2.hash FROM album_media am2 JOIN remote_media r2 ON r2.hash = am2.hash
                WHERE am2.albumId = a.id ORDER BY r2.takenAt DESC LIMIT 1) AS coverHash
@@ -250,7 +254,7 @@ interface MediaDao {
               GROUP BY a.id ORDER BY a.name""")
     fun albums(): Flow<List<AlbumWithCount>>
 
-    @Query("""SELECT a.id AS id, a.name AS name, a.origin AS origin, COUNT(r.hash) AS count, a.shared AS shared,
+    @Query("""SELECT a.id AS id, a.name AS name, a.origin AS origin, COUNT(r.hash) AS count, a.shared AS shared, a.rev AS rev,
               MAX(r.takenAt) AS latest,
               (SELECT am2.hash FROM album_media am2 JOIN remote_media r2 ON r2.hash = am2.hash
                WHERE am2.albumId = a.id ORDER BY r2.takenAt DESC LIMIT 1) AS coverHash
@@ -494,14 +498,14 @@ interface MediaDao {
 }
 
 @Database(entities = [RemoteMedia::class, AlbumRow::class, AlbumMedia::class, LocalMedia::class, DriveFile::class, RemoteAlias::class],
-    version = 11, exportSchema = true)
+    version = 12, exportSchema = true)
 abstract class AppDb : RoomDatabase() {
     abstract fun media(): MediaDao
 
     companion object {
         fun build(ctx: Context): AppDb =
             Room.databaseBuilder(ctx, AppDb::class.java, "photohub.db")
-                .addMigrations(MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11)   // keep the phone's checked photos (hashing takes a while)
+                .addMigrations(MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12)   // keep the phone's checked photos (hashing takes a while)
                 .fallbackToDestructiveMigration(true).build()
 
         /** Photos and albums now say whether they are in the family's shared space: fetch them again
@@ -545,6 +549,13 @@ abstract class AppDb : RoomDatabase() {
             }
         }
         /** The timeline looks photos up by name (Drive copies of Google Photos pictures): needs an index. */
+        /** Albums say when they last changed (「自分で作ったアルバム」, most recently used first). The list comes
+         *  again by itself: the Synology's album fingerprint changed with it. */
+        private val MIGRATION_11_12 = object : androidx.room.migration.Migration(11, 12) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `album` ADD COLUMN `rev` INTEGER NOT NULL DEFAULT 0")
+            }
+        }
         private val MIGRATION_10_11 = object : androidx.room.migration.Migration(10, 11) {
             override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
                 db.execSQL("CREATE INDEX IF NOT EXISTS `index_remote_media_name` ON `remote_media` (`name`)")

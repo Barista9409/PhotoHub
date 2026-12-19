@@ -79,7 +79,7 @@ import kotlinx.coroutines.flow.first
 import java.time.ZoneId
 
 @Composable
-fun AlbumsScreen(onAlbum: (Long, String) -> Unit, onFolder: (String) -> Unit = {}) {
+fun AlbumsScreen(onAlbum: (Long, String) -> Unit, onFolder: (String) -> Unit = {}, onNewAlbum: (Long) -> Unit = {}) {
     val app = LocalContext.current.applicationContext as PhotoHubApp
     val loadedAlbums by app.lists.albums.collectAsState()
     val folders by app.db.media().folders().collectAsState(initial = emptyList())
@@ -153,6 +153,7 @@ fun AlbumsScreen(onAlbum: (Long, String) -> Unit, onFolder: (String) -> Unit = {
             items(folders, key = { "f${it.bucket}" }) { f -> PhoneFolder(f) }
         }
     } else AlbumGroupsView(groups, openGroup, { openGroup = it }, card = ::card,
+        onCreate = { name -> scope.launch { createAndPick(app, name, shared = false, onNewAlbum) { pullMsg = it } } },
         header = {
             Column(Modifier.padding(8.dp)) {
                 androidx.compose.material3.OutlinedButton({
@@ -303,7 +304,7 @@ fun AlbumCard(a: com.photohub.app.data.db.AlbumWithCount, modifier: Modifier = M
                 tint = MaterialTheme.colorScheme.primary)
             Text(a.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1)
         }
-        Text("${a.count} 枚" + when (a.origin) { "google" -> "・Googleフォトから"; "device" -> "・スマホのフォルダ"; "digest", "trip", "folder", "person", "place", "growth", "favorite", "event", "daily", "kind" -> "・おまかせ"; else -> "" },
+        Text("${a.count} 枚" + when (a.origin) { "google" -> "・Googleフォト"; "synology" -> "・Synology Photos"; "device" -> "・スマホのフォルダ"; "digest", "trip", "folder", "person", "place", "growth", "favorite", "event", "daily", "kind" -> "・おまかせ"; else -> "" },
             style = MaterialTheme.typography.bodySmall)
     }
 }
@@ -313,7 +314,7 @@ fun AlbumCard(a: com.photohub.app.data.db.AlbumWithCount, modifier: Modifier = M
  */
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-fun SharedScreen(onAlbum: (Long, String) -> Unit, onOpen: (List<TimelineItem>, Int) -> Unit) {
+fun SharedScreen(onAlbum: (Long, String) -> Unit, onOpen: (List<TimelineItem>, Int) -> Unit, onNewAlbum: (Long) -> Unit = {}) {
     val app = LocalContext.current.applicationContext as PhotoHubApp
     val albums by app.lists.albums.collectAsState()
     val items by app.lists.shared.collectAsState()
@@ -336,8 +337,7 @@ fun SharedScreen(onAlbum: (Long, String) -> Unit, onOpen: (List<TimelineItem>, I
     Box(Modifier.weight(1f)) {
     when (mode) {
         "album" -> Column(Modifier.fillMaxSize()) {
-            if (family.isEmpty()) Text("家族の共有アルバムはまだありません", modifier = Modifier.padding(24.dp))
-            SelectableAlbumGrid(family, onAlbum)
+            SelectableAlbumGrid(family, onAlbum, onNewAlbum)
         }
         "all" -> MediaGrid(all, onOpen, zoomBar = true, refreshable = true)
         else -> {
@@ -396,12 +396,12 @@ fun ViewSwitch(options: List<Pair<String, String>>, current: String, onChange: (
  * as the 共有 tab. It opens on the albums.
  */
 @Composable
-fun PhotosHome(open: (List<TimelineItem>, Int) -> Unit, onAlbum: (Long, String) -> Unit, onFolder: (String) -> Unit) {
+fun PhotosHome(open: (List<TimelineItem>, Int) -> Unit, onAlbum: (Long, String) -> Unit, onFolder: (String) -> Unit, onNewAlbum: (Long) -> Unit = {}) {
     var mode by rememberSaveable { mutableStateOf("album") }
     Column(Modifier.fillMaxSize()) {
         ViewSwitch(listOf("album" to "アルバム", "all" to "すべての写真"), mode) { mode = it }
         Box(Modifier.weight(1f)) {
-            if (mode == "album") AlbumsScreen(onAlbum = onAlbum, onFolder = onFolder) else TimelineScreen(open)
+            if (mode == "album") AlbumsScreen(onAlbum = onAlbum, onFolder = onFolder, onNewAlbum = onNewAlbum) else TimelineScreen(open)
         }
     }
 }
@@ -767,7 +767,7 @@ fun AddToAlbumDialog(items: List<TimelineItem>, onDone: (String?) -> Unit) {
  * 「削除」 (the albums only; photos stay). Used on the 共有 tab's album view.
  */
 @Composable
-fun SelectableAlbumGrid(albums: List<com.photohub.app.data.db.AlbumWithCount>, onAlbum: (Long, String) -> Unit) {
+fun SelectableAlbumGrid(albums: List<com.photohub.app.data.db.AlbumWithCount>, onAlbum: (Long, String) -> Unit, onNewAlbum: (Long) -> Unit = {}) {
     val app = LocalContext.current.applicationContext as PhotoHubApp
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     var picked by remember { mutableStateOf(emptySet<Long>()) }
@@ -804,7 +804,8 @@ fun SelectableAlbumGrid(albums: List<com.photohub.app.data.db.AlbumWithCount>, o
             }
         } },
             // like マイフォト: the family's albums with the newest photos (look-alikes thinned out)
-            recent = remember(albums) { albums.filter { it.count > 0 }.sortedByDescending { it.latest ?: 0 }.take(48) })
+            recent = remember(albums) { albums.filter { it.count > 0 }.sortedByDescending { it.latest ?: 0 }.take(48) },
+            onCreate = { name -> scope.launch { createAndPick(app, name, shared = true, onNewAlbum) { msg = it } } })
     }
     androidx.activity.compose.BackHandler(enabled = picking) { picked = emptySet() }
     mergeOf?.let { list ->
@@ -914,4 +915,15 @@ fun suggestAlbumNames(items: List<TimelineItem>): List<String> {
         whenText,
         town,
     ).distinct()
+}
+
+
+/** 「＋新しく作る」: an empty album on the Synology, then the screen to choose its photos. */
+suspend fun createAndPick(app: PhotoHubApp, name: String, shared: Boolean, onNewAlbum: (Long) -> Unit, report: (String) -> Unit) {
+    try {
+        val id = app.net.api()!!.createAlbum(com.photohub.app.data.api.AlbumNewBody(name, emptyList(), shared))["id"]
+            ?: throw IllegalStateException("番号が返ってきませんでした")
+        com.photohub.app.data.SyncWorker.runNow(app, light = true)
+        onNewAlbum(id)
+    } catch (e: Exception) { report("アルバムを作れませんでした（${e.message}）") }
 }

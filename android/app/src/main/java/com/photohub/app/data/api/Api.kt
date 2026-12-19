@@ -40,7 +40,7 @@ data class SyncItem(
 )
 
 @Serializable
-data class SyncAlbum(val id: Long, val name: String, val origin: String, val shared: Boolean = false)
+data class SyncAlbum(val id: Long, val name: String, val origin: String, val shared: Boolean = false, val rev: Long = 0)
 
 @Serializable
 data class SyncPage(val items: List<SyncItem>, val albums: List<SyncAlbum>? = null, val cursor: Long, @SerialName("has_more") val hasMore: Boolean,

@@ -45,7 +45,10 @@ class SyncEngine(private val app: PhotoHubApp) {
             var cursor = prefs.current().cursor
             var changed = 0
             // the album list comes only when it changed (the Synology compares its fingerprint)
-            var albumsTag = if (cursor == 0L) "" else app.delta.string("albums_tag") ?: ""
+            // the album list once more after an update that keeps more about each album (v12: when it last changed)
+            val albumsV = app.delta.string("albums_v") == "12"
+            var albumsTag = if (cursor == 0L || !albumsV) "" else app.delta.string("albums_tag") ?: ""
+            if (!albumsV) app.delta.setString("albums_v", "12")
             // 1) metadata delta
             while (!isStopped()) {
                 val page = api.sync(cursor, albumsTag = albumsTag)
@@ -59,7 +62,7 @@ class SyncEngine(private val app: PhotoHubApp) {
                 }
                 val dels = page.items.filter { it.deleted }.map { it.hash }
                 val links = page.items.filter { !it.deleted }.flatMap { i -> i.albums.map { AlbumMedia(it, i.hash) } }
-                dao.applySync(ups, dels, links, page.albums?.map { AlbumRow(it.id, it.name, it.origin, it.shared) })
+                dao.applySync(ups, dels, links, page.albums?.map { AlbumRow(it.id, it.name, it.origin, it.shared, it.rev) })
                 page.albumsTag?.let { albumsTag = it; app.delta.setString("albums_tag", it) }
                 files.removeFor(dels)
                 // a changed video may have a new picture (e.g. a better frame than a black start): fetch it again

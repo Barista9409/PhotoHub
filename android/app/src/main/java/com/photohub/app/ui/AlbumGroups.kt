@@ -75,8 +75,9 @@ fun albumGroups(albums: List<AlbumWithCount>, family: Boolean, phoneFolders: Set
     fun of(origin: String) = albums.filter { it.origin == origin }
     val growth = of("growth").sortedWith(compareBy({ it.name.substringBeforeLast(' ') },
         { it.name.substringAfterLast(' ').removeSuffix("歳").toIntOrNull() ?: 0 }))
-    // the albums that came from Google Photos (Takeout) have a door of their own, so they are easy to find
-    val own = albums.filter { it.origin !in AUTO && it.origin != "google" && !(it.origin == "device" && it.name in phoneFolders) }
+    // made by people (in PhotoHub, Synology Photos or Google Photos; automatic ones that someone changed by
+    // hand become theirs): shown first on the album home, the most recently used first
+    val own = albums.filter { it.origin !in AUTO && !(it.origin == "device" && it.name in phoneFolders) }
     return listOf(
         AlbumGroup("fav", if (family) "家族のお気に入り" else "お気に入り", "♡を付けた写真", of("favorite")),
         AlbumGroup("person", "人物", "Synology Photosが見分けた人ごと", of("person"), sort = "count"),
@@ -86,9 +87,8 @@ fun albumGroups(albums: List<AlbumWithCount>, family: Boolean, phoneFolders: Set
         AlbumGroup("daily", "日常", "ほかに入らない毎日の写真を月ごとに", of("daily"), dated = true, sort = "date"),
         AlbumGroup("digest", "ふりかえり", "毎月のいい写真", of("digest"), dated = true, sort = "date"),
         AlbumGroup("place", "場所", "写真をたくさん撮った町ごと", of("place"), sort = "count"),
-        AlbumGroup("own", if (family) "家族のアルバム" else "自分のアルバム",
-            if (family) "家族みんなが見られるアルバム" else "自分で作ったアルバム", own),
-        AlbumGroup("google", "Googleフォトのアルバム", "Googleフォトから引っ越してきたアルバム", of("google")),
+        AlbumGroup("own", if (family) "家族で作ったアルバム" else "自分で作ったアルバム",
+            if (family) "家族が作ったり共有したりしたアルバム" else "PhotoHub・Synology Photos・Googleフォトで作ったアルバム", own, sort = "recent"),
         AlbumGroup("folder", "共有フォルダ", "家族の共有フォルダを、そのままアルバムに", of("folder")),
         AlbumGroup("kind", "種類", "スクリーンショットなど", of("kind")),
     )
@@ -141,6 +141,7 @@ fun AlbumGroup.ordered(sort: String = this.sort, query: String = ""): List<Album
     val list = if (q.isEmpty()) albums else albums.filter { it.name.contains(q, ignoreCase = true) }
     return when (sort) {
         "date" -> list.sortedWith(compareByDescending<AlbumWithCount> { albumDate(it.name) }.thenByDescending { it.id })
+        "recent" -> list.sortedWith(compareByDescending<AlbumWithCount> { it.rev }.thenByDescending { it.id })
         "count" -> list.sortedByDescending { it.count }
         else -> list.sortedBy { it.name }
     }
@@ -161,13 +162,31 @@ fun AlbumGroupsView(
     header: @Composable () -> Unit = {},
     recent: List<AlbumWithCount> = emptyList(),
     extraTiles: @Composable (tileModifier: Modifier) -> Unit = {},
+    /** 「＋新しく作る」: the name; the caller makes the album and lets people choose its photos */
+    onCreate: ((String) -> Unit)? = null,
 ) {
     val open = groups.firstOrNull { it.key == openKey }
     androidx.activity.compose.BackHandler(enabled = openKey != null) { onOpenGroup(null) }
     if (open != null) { key(open.key) { GroupPage(open, onBack = { onOpenGroup(null) }, card = card) }; return }
-    val shown = groups.filter { it.albums.isNotEmpty() }
+    // the albums people made: on top, as albums (not behind a door); the automatic ones below, as doors
+    val ownGroup = groups.firstOrNull { it.key == "own" }
+    val ownList = remember(ownGroup) { ownGroup?.ordered().orEmpty() }
+    val shown = groups.filter { it.albums.isNotEmpty() && it.key != "own" }
     val app = LocalContext.current.applicationContext as PhotoHubApp
-    val recentShown by androidx.compose.runtime.produceState(recent, recent) { value = distinctRecent(app, recent) }
+    val autoRecent = remember(recent) { recent.filter { it.origin in AUTO } }
+    val recentShown by androidx.compose.runtime.produceState(autoRecent, autoRecent) { value = distinctRecent(app, autoRecent) }
+    var naming by remember { mutableStateOf<String?>(null) }
+    naming?.let { start ->
+        var v by remember { mutableStateOf(start) }
+        androidx.compose.material3.AlertDialog(onDismissRequest = { naming = null },
+            title = { Text("新しいアルバム") },
+            text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(v, { v = it }, singleLine = true, label = { Text("アルバムの名前") }, modifier = Modifier.fillMaxWidth())
+                Text("次の画面で、入れる写真を選びます", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            } },
+            confirmButton = { androidx.compose.material3.TextButton(enabled = v.isNotBlank(), onClick = { naming = null; onCreate?.invoke(v.trim()) }) { Text("作って写真を選ぶ") } },
+            dismissButton = { androidx.compose.material3.TextButton({ naming = null }) { Text("やめる") } })
+    }
     // the tiles' collages: four different photos, not the same newest one four times
     val tileCovers by androidx.compose.runtime.produceState(emptyMap<String, List<String>>(), shown) {
         val firsts = shown.associate { g -> g.key to g.ordered().take(6) }
@@ -189,16 +208,44 @@ fun AlbumGroupsView(
             }
             items(pinned.size, key = { "p${pinned[it].id}" }) { i -> card(pinned[i])() }
         }
+        if (ownGroup != null) {
+            item(span = { GridItemSpan(maxLineSpan) }, key = "own-head") {
+                Row(Modifier.fillMaxWidth().padding(8.dp, 12.dp, 0.dp, 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("${ownGroup.title}（${ownList.size}）", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                    if (onCreate != null) androidx.compose.material3.TextButton({
+                        naming = java.time.LocalDate.now().let { "${it.year}年${it.monthValue}月のアルバム" }
+                    }) { Text("＋新しく作る") }
+                }
+            }
+            if (ownList.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }, key = "own-empty") {
+                Text("まだありません。「＋新しく作る」か、写真を長押しで選んで ︙ →「アルバムに追加・新しく作る」で作れます。",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(8.dp, 0.dp, 8.dp, 8.dp))
+            }
+            val firstOwn = ownList.take(6)
+            items(firstOwn.size, key = { "o${firstOwn[it].id}" }) { i -> card(firstOwn[i])() }
+            if (ownList.size > firstOwn.size) item(span = { GridItemSpan(maxLineSpan) }, key = "own-all") {
+                androidx.compose.material3.TextButton({ onOpenGroup("own") }, Modifier.fillMaxWidth()) { Text("すべて見る（${ownList.size}）  ›") }
+            }
+        }
+        // the automatic ones: a band of their own, so they are not mistaken for the ones people made
+        item(span = { GridItemSpan(maxLineSpan) }, key = "auto-head") {
+            Column(Modifier.fillMaxWidth().padding(top = 20.dp).background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(12.dp))
+                .padding(12.dp)) {
+                Text("おまかせ", style = MaterialTheme.typography.titleMedium)
+                Text("Synology が毎晩、写真から自動で作るアルバム", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
         if (recentShown.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }, key = "recent") {
             Column {
-                Text("最近のアルバム", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(8.dp, 12.dp, 8.dp, 4.dp))
+                Text("最近のおまかせ", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(8.dp, 12.dp, 8.dp, 4.dp))
                 LazyRow(contentPadding = PaddingValues(horizontal = 4.dp)) {
                     items(recentShown, key = { "r${it.id}" }) { a -> Box(Modifier.width(130.dp)) { card(a)() } }
                 }
             }
         }
         item(span = { GridItemSpan(maxLineSpan) }, key = "kinds") {
-            Text("種類ごと", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(8.dp, 16.dp, 8.dp, 4.dp))
+            Text("種類ごと", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(8.dp, 16.dp, 8.dp, 4.dp))
         }
         items(shown.size, key = { "g${shown[it].key}" }) { i ->
             val g = shown[i]
@@ -267,7 +314,8 @@ private fun GroupPage(g: AlbumGroup, onBack: () -> Unit, card: (AlbumWithCount) 
         if (searching) OutlinedTextField(query, { query = it }, singleLine = true, placeholder = { Text("アルバムの名前（例：糸魚川）") },
             modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp))
         LazyRow(contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            val sorts = listOfNotNull(if (g.dated) "date" to "新しい順" else null, "count" to "枚数の多い順", "name" to "名前順")
+            val sorts = listOfNotNull(if (g.sort == "recent") "recent" to "最近使った順" else null,
+                if (g.dated) "date" to "新しい順" else null, "count" to "枚数の多い順", "name" to "名前順")
             items(sorts, key = { it.first }) { (k, label) -> FilterChip(sort == k, { sort = k }, label = { Text(label) }) }
             if (years.size > 1) items(years, key = { "y$it" }) { y ->
                 // jump to that year

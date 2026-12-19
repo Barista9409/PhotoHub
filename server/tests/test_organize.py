@@ -341,3 +341,19 @@ def test_error_record_counts_again_from_a_reset(settings, db):
     time.sleep(0.01)
     applog.store(settings, "reo", "phone", "0.2", [{"kind": "error", "name": "new failure"}])
     assert [e["what"] for e in c.get("/api/logs/summary", headers=h).json()["errors"]] == ["new failure"]
+
+
+def test_albums_carry_when_they_last_changed(settings, db):
+    """「自分で作ったアルバム」 are shown most recently used first: the album list says when each changed, and an
+    empty album can be made (「＋新しく作る」, photos chosen next)."""
+    reo, tr = add_user(db, settings, "reo")
+    c = TestClient(create_app(settings, db))
+    h = {"Authorization": f"Bearer {tr}"}
+    a = c.post("/api/albums", json={"name": "旅行", "hashes": [], "shared": False}, headers=h).json()["id"]
+    b = c.post("/api/albums", json={"name": "運動会", "hashes": [], "shared": False}, headers=h).json()["id"]
+    revs = {x["id"]: x["rev"] for x in c.get("/api/sync", headers=h).json()["albums"]}
+    assert revs[b] > revs[a]
+    c.put(f"/api/albums/{a}", json={"name": "北陸旅行"}, headers=h)   # used again: now the newest
+    page = c.get("/api/sync", headers=h).json()
+    revs = {x["id"]: x["rev"] for x in page["albums"]}
+    assert revs[a] > revs[b]
