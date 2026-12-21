@@ -902,7 +902,8 @@ fun ServerVersionRow() {
         // 1) what the Synology runs: the light health answer (the status page counts the whole library)
         val build = try {
             kotlinx.coroutines.withTimeoutOrNull(15_000) {
-                app.net.api()?.health()?.get("build")?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content } ?: ""
+                // no answer (out of home and Tailscale not through yet) is "cannot reach", not "very old"
+                app.net.api()?.health()?.let { h -> h["build"]?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content } ?: "" }
             }
         } catch (e: Throwable) { com.photohub.app.data.AppLog.error("Synology側の版", e); null }
         if (build == null) { server = "Synologyにつながりません（押すともう一度）"; return@LaunchedEffect }
