@@ -23,39 +23,59 @@ import (
 )
 
 var (
-	mu      sync.Mutex
+	mu      sync.Mutex // srv, ready, ln, target, lastErr
 	srv     *tsnet.Server
+	ready   bool // srv.Start has returned without an error
 	ln      net.Listener
 	target  string
 	lastErr string
-	logs    []string
+
+	logMu sync.Mutex // logs only: Tailscale logs from inside calls made under mu
+	logs  []string
 )
 
-func logf(format string, args ...any) {
-	line := time.Now().Format("15:04:05 ") + strings.TrimSpace(fmt.Sprintf(format, args...))
-	mu.Lock()
+func addLog(prefix, format string, args ...any) {
+	line := time.Now().Format("15:04:05 ") + prefix + strings.TrimSpace(fmt.Sprintf(format, args...))
+	logMu.Lock()
 	logs = append(logs, line)
-	if len(logs) > 200 {
-		logs = logs[len(logs)-200:]
+	if len(logs) > 300 {
+		logs = logs[len(logs)-300:]
 	}
-	mu.Unlock()
+	logMu.Unlock()
 }
 
-// Start brings Tailscale up (in the background) with its state kept in dir. hostname is how this
-// phone is listed in the tailnet. Calling it again while it runs does nothing.
+// what Tailscale tells the user (the login address...)
+func logf(format string, args ...any) { addLog("", format, args...) }
+
+// Tailscale's own detail: kept too (the error record shows the last lines when it does not get through)
+func debugf(format string, args ...any) { addLog("· ", format, args...) }
+
+// Start brings Tailscale up in the background (it returns at once) with its state kept in dir.
+// hostname is how this phone is listed in the tailnet. Calling it again while it runs does nothing.
 func Start(dir, hostname string) error {
 	mu.Lock()
-	defer mu.Unlock()
 	if srv != nil {
+		mu.Unlock()
 		return nil
 	}
-	s := &tsnet.Server{Dir: dir, Hostname: hostname, UserLogf: logf, Logf: func(string, ...any) {}}
-	if err := s.Start(); err != nil {
-		lastErr = err.Error()
-		return err
-	}
-	srv = s
-	lastErr = ""
+	s := &tsnet.Server{Dir: dir, Hostname: hostname, UserLogf: logf, Logf: debugf}
+	srv, ready, lastErr = s, false, ""
+	mu.Unlock()
+	go func() {
+		// never under mu: Start logs through logf, and may wait for the control server
+		err := s.Start()
+		mu.Lock()
+		defer mu.Unlock()
+		if srv != s {
+			return
+		}
+		if err != nil {
+			lastErr = err.Error()
+			srv = nil   // the next Start tries again
+			return
+		}
+		ready = true
+	}()
 	return nil
 }
 
@@ -63,7 +83,7 @@ func Start(dir, hostname string) error {
 func Stop() {
 	mu.Lock()
 	s, l := srv, ln
-	srv, ln, target = nil, nil, ""
+	srv, ln, target, ready = nil, nil, "", false
 	mu.Unlock()
 	if l != nil {
 		l.Close()
@@ -73,7 +93,7 @@ func Stop() {
 	}
 }
 
-// State is "Stopped", "NoState", "NeedsLogin", "NeedsMachineAuth", "Starting" or "Running".
+// State is "Stopped", "Starting" (coming up), "NoState", "NeedsLogin", "NeedsMachineAuth", "Starting" or "Running".
 func State() string {
 	st := status()
 	if st == nil {
@@ -107,17 +127,17 @@ func LastError() string {
 
 // Logs are Tailscale's recent messages, newest last (for the error record).
 func Logs() string {
-	mu.Lock()
-	defer mu.Unlock()
+	logMu.Lock()
+	defer logMu.Unlock()
 	return strings.Join(logs, "\n")
 }
 
 // Logout signs this phone out of the tailnet (the next Start asks for a login again).
 func Logout() error {
 	mu.Lock()
-	s := srv
+	s, ok := srv, ready
 	mu.Unlock()
-	if s == nil {
+	if s == nil || !ok {
 		return errors.New("not started")
 	}
 	lc, err := s.LocalClient()
@@ -135,7 +155,7 @@ func Logout() error {
 func Forward(address string) (int, error) {
 	mu.Lock()
 	defer mu.Unlock()
-	if srv == nil {
+	if srv == nil || !ready {
 		return 0, errors.New("not started")
 	}
 	if ln != nil && target == address {
@@ -192,10 +212,13 @@ type snapshot struct{ backend, authURL, self string }
 
 func status() *snapshot {
 	mu.Lock()
-	s := srv
+	s, ok := srv, ready
 	mu.Unlock()
 	if s == nil {
 		return nil
+	}
+	if !ok {
+		return &snapshot{backend: "Starting"}
 	}
 	lc, err := s.LocalClient()
 	if err != nil {
