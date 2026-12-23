@@ -12,7 +12,7 @@
 | 1. NASの準備 | 管理者 | 20分 |
 | 2. PhotoHubを起動・自動更新 | 管理者 | 15分 |
 | 3. Googleドライブを使えるようにする | 管理者（1回だけ） | 10分 |
-| 4. 家族を迎える（アプリ・ドライブの受け取り・Tailscale） | 管理者が準備 → 家族は[家族向けガイド](family.md) | 1人10分 |
+| 4. 家族を迎える（アプリ・ドライブの受け取り・外出先からのログイン） | 管理者が準備 → 家族は[家族向けガイド](family.md) | 1人10分 |
 | 5. 確認してから本番にする | 管理者 | 確認しだい |
 
 DSMの画面は、スマホのブラウザで `http://NASのIP:5000` か QuickConnect のアドレスで開けます（DSMの操作はQuickConnectで大丈夫です）。
@@ -289,13 +289,13 @@ tail -n 400 "$LOG" > "$LOG.tmp" 2>/dev/null && mv "$LOG.tmp" "$LOG"
 届いたZIPは、PhotoHubが10分以内に見つけて取り込みます。日時・位置を直し、すでにある写真とは重複しないよう1枚にまとめます。取り込みがエラーなく終わると、ZIPは自動で消します。
 
 ### 4-4. 外出先から見る（Tailscale）
-1. Tailscale の管理画面から、家族を Tailnet に招待する（または家族用の共有アカウントを渡す）
-2. Synology の Tailscale のアドレス（`100.` で始まる）が自動で取れない場合は、家族のアプリの「設定」→「同期設定」→「外出先からの接続（Tailscale）」に入れてもらう
-3. **PhotoHub に必要なのは Synology の `100.` のアドレスだけ**です。次の3つは使いません（オンだと、Tailscale をオンにしたときにほかのアプリがネットにつながらなくなることがあります）
-    - **Exit Node（出口ノード）**：スマホの Tailscale で「なし（None）」にする。Synology を Exit Node として公開していたら、Synology の Tailscale で止める
-    - **サブネットルート**（自宅の 192.168.x.x を Tailscale に流す設定）：公開しない。スマホ側も「Use Tailscale subnets」をオフ
-    - **DNS**：管理画面（login.tailscale.com →「DNS」）で、ネームサーバーに Synology や自宅の機器を入れない。スマホの「Use Tailscale DNS」はオフでよい
-4. それでもつながりにくいスマホは、Tailscale の設定の「Split tunneling（アプリ別）」で、PhotoHub だけを Tailscale に通す
+PhotoHub のアプリには Tailscale が入っています（Tailscale 社の公式ライブラリ tsnet。v0.55.0〜）。スマホに Tailscale のアプリや VPN は要りません。ほかのアプリの通信にも影響しません。
+
+1. Tailscale の管理画面から、家族を Tailnet に招待する（または家族用の共有アカウントを渡す）。Tailscale のアカウントは消さない（Synology もこのアカウントの Tailnet に入っています）
+2. 家族はアプリの「設定」→「同期設定」→「内蔵のTailscale（外出先から）」を押し、開いたブラウザで Tailscale のアカウントにログインする（最初の1回だけ）。スマホは「photohub-機種名」という名前の機器として Tailnet に加わります
+3. Synology の Tailscale のアドレス（`100.` で始まる）が自動で取れない場合は、「外出先からの接続（Tailscale）」に入れてもらう（内蔵の Tailscale も、このアドレスにつなぎます）
+4. Tailscale のログインは約半年で切れます。切れるとアプリの設定に「ログインが必要です」と出るので、押してログインし直す。管理画面（login.tailscale.com →「Machines」）でスマホの「…」→「Disable key expiry」にしておくと、切れなくなります
+5. Tailscale のアプリ（VPN）を使い続けてもかまいません。内蔵のほうがつながっていないときは、アプリの VPN を通して Synology に届きます。内蔵だけで足りるなら、スマホの Tailscale アプリは消してよい
 
 ## 5. 確認してから本番にする（管理者）
 

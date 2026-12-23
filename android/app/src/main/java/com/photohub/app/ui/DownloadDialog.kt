@@ -109,7 +109,7 @@ fun DownloadBanner() {
     } else if (waiting > 0) {
         Row(Modifier.fillMaxWidth().background(bg).padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(when (DownloadWorker.waitReason(ctx)) {
-                    "nas" -> "Synologyにつながらないため、少し待ってやり直します（外出先ではTailscaleがオンか確かめてください）"
+                    "nas" -> "Synologyにつながらないため、少し待ってやり直します（外出先では設定の「内蔵のTailscale」がつながっているか確かめてください）"
                     "wifi" -> "保存はWi-Fiにつながるのを待っています（モバイル回線では保存しない設定です）"
                     else -> "保存の順番を待っています"
                 }, style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f))

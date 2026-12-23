@@ -22,6 +22,8 @@ import java.util.concurrent.TimeUnit
  */
 class Net(private val ctx: Context, private val prefs: Prefs) {
     private val json = Json { ignoreUnknownKeys = true; explicitNulls = false }
+    /** Tailscale inside PhotoHub: away from home, no Tailscale app / VPN needed */
+    val ts = TsNet(ctx)
 
     @Volatile private var cachedBase: String? = null
     @Volatile private var cachedAt = 0L
@@ -98,8 +100,12 @@ class Net(private val ctx: Context, private val prefs: Prefs) {
         return ssid.takeIf { it.isNotBlank() && it != "<unknown ssid>" }
     }
 
+    // through the built-in Tailscale the first request may wait for a relay / direct path: more time
+    private val tsProbeClient = OkHttpClient.Builder()
+        .connectTimeout(3, TimeUnit.SECONDS).readTimeout(12, TimeUnit.SECONDS).build()
+
     private fun answers(base: String): Boolean = try {
-        probeClient.newCall(Request.Builder().url("$base/api/health").build()).execute().use { it.isSuccessful }
+        (if (base.startsWith("http://127.0.0.1:")) tsProbeClient else probeClient).newCall(Request.Builder().url("$base/api/health").build()).execute().use { it.isSuccessful }
     } catch (e: Exception) {
         false
     }
@@ -114,7 +120,10 @@ class Net(private val ctx: Context, private val prefs: Prefs) {
             ctx.getSystemService(ConnectivityManager::class.java).let { cm -> cm.getNetworkCapabilities(cm.activeNetwork)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true }
         } catch (_: Exception) { true }
         val away = !onWifi || s.homeSsid.isNotBlank() && ssid != null && ssid != s.homeSsid || (ssid == null && isMetered())
-        val ordered = (if (away) listOf(s.remoteUrl, s.lanUrl) else listOf(s.lanUrl, s.remoteUrl))
+        ts.ensureStarted()
+        // the built-in Tailscale first (no app / VPN needed), then the Tailscale app's VPN if it is on
+        val viaTs = ts.localBase(s.remoteUrl) ?: ""
+        val ordered = (if (away) listOf(viaTs, s.remoteUrl, s.lanUrl) else listOf(s.lanUrl, viaTs, s.remoteUrl))
             .filter { it.isNotBlank() }
         val found = ordered.firstOrNull { answers(it) }
         cachedBase = found

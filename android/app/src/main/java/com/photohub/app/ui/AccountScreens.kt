@@ -269,6 +269,7 @@ fun AccountHub(open: (Dest) -> Unit, onLoggedOut: () -> Unit) {
             }
             BatteryRow()
             GroupDivider()
+            BuiltinTailscaleRow()
             RemoteAddressRow()
             GroupDivider()
             SettingRow(Icons.Default.Folder, "Synologyの保存場所", "写真を置くフォルダ",
@@ -742,6 +743,58 @@ fun RunNowRow() {
 }
 
 
+/** Tailscale inside PhotoHub: its state, the one login (in a browser), on / off. */
+@Composable
+fun BuiltinTailscaleRow() {
+    val ctx = LocalContext.current
+    val app = ctx.applicationContext as PhotoHubApp
+    val ts = app.net.ts
+    val scope = rememberCoroutineScope()
+    var on by remember { mutableStateOf(ts.enabled) }
+    var state by remember { mutableStateOf(ts.state()) }
+    var self by remember { mutableStateOf("") }
+    var ask by remember { mutableStateOf(false) }
+    LaunchedEffect(on) {
+        if (on) ts.ensureStarted()
+        while (true) {   // follows the login in the browser: 「つながっています」 as soon as it is done
+            val st = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { ts.state() to ts.self() }
+            if (st.first == "Running" && state != "Running") UiState.refreshBase(app, true)
+            state = st.first; self = st.second
+            kotlinx.coroutines.delay(if (state == "Running") 10_000 else 2_000)
+        }
+    }
+    val text = when (state) {
+        "Off" -> "オフ（Tailscaleのアプリを使います）"
+        "Running" -> "つながっています。Tailscaleのアプリはなくても大丈夫です" + (self.substringAfter(' ', "").takeIf { it.isNotBlank() }?.let { "（$it）" } ?: "")
+        "NeedsLogin" -> "最初に1回ログインが必要です。押すとブラウザが開きます（Tailscaleと同じアカウントで）"
+        "NeedsMachineAuth" -> "Tailscaleの管理画面で、このスマホの承認を待っています"
+        "Broken" -> "このスマホでは使えません（${ts.lastError()}）"
+        else -> "準備中…"
+    }
+    SettingRow(Icons.Default.VpnKey, "内蔵のTailscale（外出先から）", text, onClick = {
+        when (state) {
+            "NeedsLogin" -> scope.launch {
+                val url = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    var u = ""
+                    repeat(20) { if (u.isBlank()) { u = ts.authUrl(); if (u.isBlank()) Thread.sleep(500) } }
+                    u
+                }
+                if (url.isNotBlank()) ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                else android.widget.Toast.makeText(ctx, "ログインの準備ができていません。少し待ってもう一度押してください", android.widget.Toast.LENGTH_LONG).show()
+            }
+            "Running" -> ask = true
+            else -> {}
+        }
+    }) {
+        androidx.compose.material3.Switch(on, { v -> ts.enabled = v; on = v; state = ts.state(); scope.launch { UiState.refreshBase(app, true) } })
+    }
+    if (ask) AlertDialog(onDismissRequest = { ask = false }, title = { Text("内蔵のTailscale") },
+        text = { Text("このスマホは「${self.substringBefore(' ')}」としてTailscaleにつながっています。別のアカウントでつなぎ直すときは、ログアウトしてください。") },
+        confirmButton = { TextButton({ ask = false }) { Text("閉じる") } },
+        dismissButton = { TextButton({ ask = false; scope.launch { ts.logout() } }) { Text("ログアウト") } })
+}
+
 /** Where the app reaches the Synology away from home (Tailscale). Synology's Tailscale package usually
  *  hides its address from PhotoHub, so it can be typed in here (from the Tailscale app's device list). */
 @Composable
@@ -769,7 +822,7 @@ fun RemoteAddressRow() {
                         label = { Text("例：100.101.102.103") })
                     result?.let { Text(it, style = MaterialTheme.typography.bodySmall,
                         color = if (it.startsWith("つながりました")) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error) }
-                    Text("確かめるときは、スマホのTailscaleをオンにしてください（自宅のWi-Fiでも確かめられます）。",
+                    Text("確かめるときは、上の「内蔵のTailscale」がつながっていること（自宅のWi-Fiでも確かめられます）。",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             },
@@ -780,18 +833,21 @@ fun RemoteAddressRow() {
                     busy = true
                     scope.launch {
                         val ok = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                            try {
-                                okhttp3.OkHttpClient.Builder().connectTimeout(6, java.util.concurrent.TimeUnit.SECONDS)
-                                    .readTimeout(6, java.util.concurrent.TimeUnit.SECONDS).build()
-                                    .newCall(okhttp3.Request.Builder().url("$url/api/health").build()).execute()
-                                    .use { it.isSuccessful && it.body?.string()?.contains("photohub") == true }
-                            } catch (e: Exception) { false }
+                            // through the built-in Tailscale first, then the Tailscale app's VPN
+                            listOfNotNull(app.net.ts.localBase(url), url).any { base ->
+                                try {
+                                    okhttp3.OkHttpClient.Builder().connectTimeout(6, java.util.concurrent.TimeUnit.SECONDS)
+                                        .readTimeout(12, java.util.concurrent.TimeUnit.SECONDS).build()
+                                        .newCall(okhttp3.Request.Builder().url("$base/api/health").build()).execute()
+                                        .use { it.isSuccessful && it.body?.string()?.contains("photohub") == true }
+                                } catch (e: Exception) { false }
+                            }
                         }
                         app.prefs.save(app.prefs.current().copy(remoteUrl = url))
                         UiState.refreshBase(app, true)
                         busy = false
                         if (ok) { result = null; edit = null; android.widget.Toast.makeText(ctx, "つながりました。外出先でも使えます", android.widget.Toast.LENGTH_LONG).show() }
-                        else result = "保存しましたが、今はつながりませんでした。Tailscaleがオンか、アドレスが合っているか確かめてください"
+                        else result = "保存しましたが、今はつながりませんでした。内蔵のTailscaleがつながっているか（またはTailscaleのアプリがオンか）、アドレスが合っているか確かめてください"
                     }
                 }) { Text(if (busy) "確かめています…" else "保存して確かめる") }
             },

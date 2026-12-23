@@ -61,7 +61,7 @@ fun <T> remote(key: Any = Unit, load: suspend (com.photohub.app.data.api.PhotoHu
     LaunchedEffect(key) {
         try {
             val api = app.net.api()
-            if (api == null) error = "Synologyに接続できません（外出先ではTailscaleを確認）" else value = load(api)
+            if (api == null) error = "Synologyに接続できません（外出先では設定の「内蔵のTailscale」を確認）" else value = load(api)
         } catch (e: Exception) {
             error = "取得できません: ${e.message}"
         }

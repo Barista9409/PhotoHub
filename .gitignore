@@ -18,3 +18,4 @@ android/local.properties
 *.jks
 dist/
 docs/pdf/setup.html
+android/app/libs/tsbridge*

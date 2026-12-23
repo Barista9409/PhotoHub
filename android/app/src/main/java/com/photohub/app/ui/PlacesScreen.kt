@@ -60,7 +60,7 @@ fun SynologyPlacesScreen() {
     var why by remember { mutableStateOf("読み込み中…") }
     suspend fun load() {
         val api = app.net.api()
-        if (api == null) { why = "Synologyにつながりません。自宅のWi-Fiか、外出先ならTailscaleをオンにしてください。"; return }
+        if (api == null) { why = "Synologyにつながりません。自宅のWi-Fiか、外出先なら設定の「内蔵のTailscale」がつながっているか確かめてください。"; return }
         f = try { api.myFolders() } catch (e: retrofit2.HttpException) {
             why = if (e.code() == 404) "Synology側（サーバー）が古い版です。新しい版に更新してください（導入ガイド「サーバー（Synology側）を新しい版にする」）。更新できたかは「アプリ」→「Synology側の版」で確かめられます。"
                   else "Synologyでエラーが出ました（${e.code()}）"

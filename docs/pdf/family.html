@@ -129,19 +129,20 @@ a { color: #2f64b0; text-decoration: none; }
 </tr>
 <tr>
 <td>外で見る</td>
-<td>下の「Tailscale を入れる」を読んでください</td>
+<td>下の「外出先で見る」を読んでください（最初に1回ログインするだけ）</td>
 </tr>
 </tbody>
 </table>
 <p><strong>スマホの容量が足りないとき</strong>：設定 →「データ管理」→「整理とゴミ箱」→「スマホの空き容量」。Synology にしまった古い写真をスマホから消します（PhotoHub ではそのまま見られます）。</p>
 <hr />
-<h2>外出先で見る（Tailscale を入れる）</h2>
-<p>家の外から見るには、「Tailscale」というアプリがいります。</p>
+<h2>外出先で見る（最初に1回だけログイン）</h2>
+<p>PhotoHub の中に、家の外からつなぐ仕組み（Tailscale）が入っています。<strong>Tailscale のアプリはいりません</strong>。</p>
 <ol>
-<li>Google Play で「<strong>Tailscale</strong>」を入れます</li>
-<li>管理者から届いた招待を開いて、参加します（または、管理者に教えてもらったアカウントでログイン）</li>
-<li>Tailscale をオンにしたまま PhotoHub を開くと、外でも写真が見られます</li>
+<li>PhotoHub の右下の「設定」→「同期設定」→「<strong>内蔵のTailscale（外出先から）</strong>」を押します</li>
+<li>ブラウザが開くので、Tailscale のアカウント（管理者から招待されたもの、または教えてもらったもの）でログインします</li>
+<li>PhotoHub に戻ると「つながっています」と出ます。これで外でも写真が見られます</li>
 </ol>
+<p>前に Tailscale のアプリを入れていた人は、「つながっています」と出たあとならアプリを消してかまいません（Tailscale のアカウントは消さないでください）。</p>
 <hr />
 <h2>Google フォトから引っ越す（一度だけ）</h2>
 <p>Google フォトにある昔の写真を、Synology に移します。<strong>かならずこの順番で</strong>してください。</p>
@@ -213,11 +214,7 @@ a { color: #2f64b0; text-decoration: none; }
 </tr>
 <tr>
 <td>外で見られない</td>
-<td>Tailscale がオンになっているか確かめる</td>
-</tr>
-<tr>
-<td>Tailscale をオンにすると、ほかのアプリがネットにつながらない</td>
-<td>Tailscale のアプリで「<strong>Exit Node（出口ノード）</strong>」が「なし（None）」になっているか確かめる。それでも直らなければ、Tailscale の設定の「<strong>Split tunneling（アプリ別）</strong>」で PhotoHub だけを通すようにする。くわしくは管理者に</td>
+<td>設定の「内蔵のTailscale（外出先から）」が「つながっています」か確かめる。「ログインが必要です」なら押してログイン</td>
 </tr>
 <tr>
 <td>アプリが止まった</td>
