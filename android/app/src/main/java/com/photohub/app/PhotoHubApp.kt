@@ -60,8 +60,8 @@ class PhotoHubApp : Application(), Configuration.Provider, SingletonImageLoader.
         files = MediaFiles(this)
         delta = com.photohub.app.data.DeltaState(this)
         net = Net(this, prefs)
-        // built-in Tailscale: up early, so it is through by the time the first request needs it
-        scope.launch(Dispatchers.IO) { net.ts.ensureStarted() }
+        // built-in Tailscale: a crash it caused last time is reported (and it stays off); else up early
+        scope.launch(Dispatchers.IO) { net.ts.reportCrash(); net.ts.ensureStarted() }
         lists = com.photohub.app.data.Lists(this, db, scope)
         scope.launch(Dispatchers.IO) { files.loadIndex() }
         scope.launch {

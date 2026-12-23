@@ -751,7 +751,7 @@ fun BuiltinTailscaleRow() {
     val ts = app.net.ts
     val scope = rememberCoroutineScope()
     var on by remember { mutableStateOf(ts.enabled) }
-    var state by remember { mutableStateOf(ts.state()) }
+    var state by remember { mutableStateOf(if (ts.enabled) "Starting" else "Off") }
     var self by remember { mutableStateOf("") }
     var ask by remember { mutableStateOf(false) }
     LaunchedEffect(on) {
@@ -764,7 +764,8 @@ fun BuiltinTailscaleRow() {
         }
     }
     val text = when (state) {
-        "Off" -> "オフ（Tailscaleのアプリを使います）"
+        "Off" -> if (ts.crashed) "前回、これが原因でアプリが止まったため、オフにしました（記録はSynologyに送りました。直るまでTailscaleのアプリを使ってください）"
+            else "オフ（試験中）。オンにすると、外出先でTailscaleのアプリなしでつながります"
         "Running" -> "つながっています。Tailscaleのアプリはなくても大丈夫です" + (self.substringAfter(' ', "").takeIf { it.isNotBlank() }?.let { "（$it）" } ?: "")
         "NeedsLogin" -> "最初に1回ログインが必要です。押すとブラウザが開きます（Tailscaleと同じアカウントで）"
         "NeedsMachineAuth" -> "Tailscaleの管理画面で、このスマホの承認を待っています"

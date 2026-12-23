@@ -18,14 +18,31 @@ class TsNet(private val ctx: Context) {
     @Volatile private var started = false
     @Volatile private var broken: String? = null
 
+    /** Off until the person turns it on (v0.55.1 ended the app at start on a phone: never again unasked). */
     var enabled: Boolean
-        get() = sp.getBoolean("on", true)
+        get() = sp.getBoolean("on2", false)
         set(v) {
-            sp.edit().putBoolean("on", v).apply()
+            sp.edit().putBoolean("on2", v).putBoolean("crashed", false).apply()
             if (!v) stop()
         }
 
-    /** Starts it when it is on (cheap when it already runs). */
+    /** The app ended while it was starting last time: it was turned off by itself. */
+    val crashed: Boolean get() = sp.getBoolean("crashed", false)
+
+    /** Once per app start: a crash report Tailscale left (the app ended inside it) goes to the error record. */
+    fun reportCrash() {
+        val f = ctx.filesDir.resolve("tsnet/crash.txt")
+        val text = try { if (f.exists()) f.readText() else "" } catch (_: Exception) { "" }
+        if (text.isNotBlank()) AppLog.error("内蔵Tailscaleでアプリが止まった", RuntimeException(text.take(6000)))
+        try { f.delete() } catch (_: Exception) {}
+        // started last time and the app did not live a minute after: it was the cause - off until turned on again
+        if (sp.getBoolean("inflight", false)) {
+            sp.edit().putBoolean("inflight", false).putBoolean("on2", false).putBoolean("crashed", true).commit()
+            if (text.isBlank()) AppLog.error("内蔵Tailscaleでアプリが止まった（記録なし）")
+        }
+    }
+
+    /** Starts it when it is on (returns at once; it comes up in the background). */
     suspend fun ensureStarted(user: String = "") = withContext(Dispatchers.IO) {
         if (!enabled || started || broken != null) return@withContext
         try {
@@ -34,9 +51,18 @@ class TsNet(private val ctx: Context) {
             if (user.isNotBlank()) sp.edit().putString("user", user).apply()
             val name = listOf("photohub", who, Build.MODEL).filter { it.isNotBlank() }.joinToString("-")
                 .lowercase().replace(Regex("[^a-z0-9-]+"), "-").trim('-').take(60)
+            sp.edit().putBoolean("inflight", true).commit()
+            // Go reads these once, when the library loads: places an app can write to
+            try {
+                android.system.Os.setenv("HOME", dir.absolutePath, true)
+                android.system.Os.setenv("TMPDIR", ctx.cacheDir.absolutePath, true)
+            } catch (_: Exception) {}
             com.photohub.ts.tsbridge.Tsbridge.start(dir.absolutePath, name)
             started = true
+            // still alive a minute later: it did not end the app
+            Thread { Thread.sleep(60_000); sp.edit().putBoolean("inflight", false).apply() }.apply { isDaemon = true }.start()
         } catch (e: Throwable) {   // UnsatisfiedLinkError on a phone the library is not built for, too
+            sp.edit().putBoolean("inflight", false).apply()
             broken = e.message ?: e.javaClass.simpleName
             AppLog.error("内蔵Tailscaleの起動", e)
         }

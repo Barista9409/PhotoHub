@@ -13,6 +13,9 @@ import (
 	"io"
 	"log"
 	"net"
+	"os"
+	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"time"
@@ -58,10 +61,24 @@ func Start(dir, hostname string) error {
 		mu.Unlock()
 		return nil
 	}
+	// a crash inside Tailscale ends the whole app: its report goes to dir/crash.txt, which the app
+	// sends to the error record on its next start
+	if f, err := os.OpenFile(filepath.Join(dir, "crash.txt"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600); err == nil {
+		debug.SetCrashOutput(f, debug.CrashOptions{})
+		f.Close()
+	}
 	s := &tsnet.Server{Dir: dir, Hostname: hostname, UserLogf: logf, Logf: debugf}
 	srv, ready, lastErr = s, false, ""
 	mu.Unlock()
 	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				mu.Lock()
+				lastErr = fmt.Sprintf("panic: %v\n%s", r, debug.Stack())
+				srv = nil
+				mu.Unlock()
+			}
+		}()
 		// never under mu: Start logs through logf, and may wait for the control server
 		err := s.Start()
 		mu.Lock()
