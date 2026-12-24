@@ -754,7 +754,10 @@ fun BuiltinTailscaleRow() {
     var state by remember { mutableStateOf(if (ts.enabled) "Starting" else "Off") }
     var self by remember { mutableStateOf("") }
     var ask by remember { mutableStateOf(false) }
+    var detail by remember { mutableStateOf<String?>(null) }
+    var since by remember { mutableStateOf(System.currentTimeMillis()) }
     LaunchedEffect(on) {
+        since = System.currentTimeMillis()
         if (on) ts.ensureStarted()
         while (true) {   // follows the login in the browser: 「つながっています」 as soon as it is done
             val st = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { ts.state() to ts.self() }
@@ -770,7 +773,27 @@ fun BuiltinTailscaleRow() {
         "NeedsLogin" -> "最初に1回ログインが必要です。押すとブラウザが開きます（Tailscaleと同じアカウントで）"
         "NeedsMachineAuth" -> "Tailscaleの管理画面で、このスマホの承認を待っています"
         "Broken" -> "このスマホでは使えません（${ts.lastError()}）"
-        else -> "準備中…"
+        else -> "準備中…（$state・${(System.currentTimeMillis() - since) / 1000}秒）。押すと詳しい記録"
+    }
+    // stuck for a minute: what Tailscale said goes to the error record (once per screen)
+    var reported by remember { mutableStateOf(false) }
+    if (!reported && on && state !in setOf("Running", "NeedsLogin", "Off") && System.currentTimeMillis() - since > 60_000) {
+        reported = true
+        LaunchedEffect(Unit) {
+            val logs = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { ts.logs().takeLast(5000) }
+            com.photohub.app.data.AppLog.error("内蔵Tailscaleが準備中のまま", RuntimeException("state=$state err=${ts.lastError()}\n$logs"))
+        }
+    }
+    detail?.let { d ->
+        AlertDialog(onDismissRequest = { detail = null }, title = { Text("内蔵のTailscaleの記録") },
+            text = { Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+                Text(d, style = MaterialTheme.typography.bodySmall) } },
+            confirmButton = { TextButton({
+                val cm = ctx.getSystemService(android.content.ClipboardManager::class.java)
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("tailscale", d))
+                detail = null
+            }) { Text("コピー") } },
+            dismissButton = { TextButton({ detail = null }) { Text("閉じる") } })
     }
     SettingRow(Icons.Default.VpnKey, "内蔵のTailscale（外出先から）", text, onClick = {
         when (state) {
@@ -785,7 +808,11 @@ fun BuiltinTailscaleRow() {
                 else android.widget.Toast.makeText(ctx, "ログインの準備ができていません。少し待ってもう一度押してください", android.widget.Toast.LENGTH_LONG).show()
             }
             "Running" -> ask = true
-            else -> {}
+            else -> scope.launch {
+                detail = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    "状態：$state\nエラー：${ts.lastError().ifBlank { "なし" }}\n\n" + ts.logs().lines().takeLast(60).joinToString("\n")
+                }
+            }
         }
     }) {
         androidx.compose.material3.Switch(on, { v -> ts.enabled = v; on = v; state = ts.state(); scope.launch { UiState.refreshBase(app, true) } })
