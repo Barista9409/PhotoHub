@@ -67,6 +67,12 @@ func Start(dir, hostname string) error {
 		debug.SetCrashOutput(f, debug.CrashOptions{})
 		f.Close()
 	}
+	// Go in an Android app sees no environment: Tailscale looks for its log directory in
+	// HOME / XDG_CACHE_HOME / TMPDIR (else it panics "no safe place found to store log state")
+	for k, v := range map[string]string{"HOME": dir, "XDG_CACHE_HOME": filepath.Join(dir, "cache"), "TMPDIR": filepath.Join(dir, "tmp")} {
+		os.MkdirAll(v, 0o700)
+		os.Setenv(k, v)
+	}
 	s := &tsnet.Server{Dir: dir, Hostname: hostname, UserLogf: logf, Logf: debugf}
 	srv, ready, lastErr = s, false, ""
 	mu.Unlock()
