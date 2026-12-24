@@ -16,8 +16,8 @@ android {
         applicationId = "com.photohub.app"
         minSdk = 29
         targetSdk = 36
-        versionCode = 159
-        versionName = "0.55.5"
+        versionCode = 160
+        versionName = "0.55.6"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // GitHub repository whose latest Release the app updates itself from
         buildConfigField("String", "UPDATE_REPO", "\"Barista9409/PhotoHub\"")
@@ -54,7 +54,13 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     buildFeatures { compose = true; buildConfig = true }
-    packaging { resources.excludes += "/META-INF/{AL2.0,LGPL2.1}" }
+    packaging {
+        resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
+        // compressed in the APK (the built-in Tailscale alone is 20 MB as is, 7 MB compressed): an update
+        // downloads less than half; Android unpacks them once at install
+        jniLibs.useLegacyPackaging = true
+        dex.useLegacyPackaging = true
+    }
     testOptions { unitTests.isReturnDefaultValues = true }
 }
 

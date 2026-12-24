@@ -219,6 +219,7 @@ class Updater(private val app: PhotoHubApp) {
             // from the Synology (see fetchLatestViaNas): with this phone's login; from GitHub: the plain client
             val client = if (r.apkUrl.contains("/api/app/apk/"))
                 app.net.client(app.prefs.current().token).newBuilder().readTimeout(10, TimeUnit.MINUTES).build() else http
+            val t0 = System.currentTimeMillis()
             client.newCall(Request.Builder().url(r.apkUrl).build()).execute().use { resp ->
                     if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code}")
                     val body = resp.body!!
@@ -237,6 +238,8 @@ class Updater(private val app: PhotoHubApp) {
                         }
                     }
                 }
+            AppLog.time(if (r.apkUrl.contains("/api/app/apk/")) "アプリのダウンロード（Synology経由）" else "アプリのダウンロード（GitHub）",
+                System.currentTimeMillis() - t0)
             verify(tmp, r)?.let { tmp.delete(); throw IllegalStateException(it) }
             tmp.renameTo(out)
             _state.value = State.Ready(r, out)
