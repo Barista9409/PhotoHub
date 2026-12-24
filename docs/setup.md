@@ -292,7 +292,7 @@ tail -n 400 "$LOG" > "$LOG.tmp" 2>/dev/null && mv "$LOG.tmp" "$LOG"
 PhotoHub のアプリには Tailscale が入っています（Tailscale 社の公式ライブラリ tsnet。v0.55.0〜）。スマホに Tailscale のアプリや VPN は要りません。ほかのアプリの通信にも影響しません。
 
 1. Tailscale の管理画面から、家族を Tailnet に招待する（または家族用の共有アカウントを渡す）。Tailscale のアカウントは消さない（Synology もこのアカウントの Tailnet に入っています）
-2. 家族はアプリの「設定」→「同期設定」→「内蔵のTailscale（外出先から）」を押し、開いたブラウザで Tailscale のアカウントにログインする（最初の1回だけ）。スマホは「photohub-機種名」という名前の機器として Tailnet に加わります
+2. 家族はアプリの「設定」→「同期設定」→「内蔵のTailscale（外出先から）」のスイッチをオンにし（最初はオフ）、「ログインが必要です」と出たら押して、開いたブラウザで Tailscale のアカウントにログインする（最初の1回だけ）。スマホは「photohub-機種名」という名前の機器として Tailnet に加わります
 3. Synology の Tailscale のアドレス（`100.` で始まる）が自動で取れない場合は、「外出先からの接続（Tailscale）」に入れてもらう（内蔵の Tailscale も、このアドレスにつなぎます）
 4. Tailscale のログインは約半年で切れます。切れるとアプリの設定に「ログインが必要です」と出るので、押してログインし直す。管理画面（login.tailscale.com →「Machines」）でスマホの「…」→「Disable key expiry」にしておくと、切れなくなります
 5. Tailscale のアプリ（VPN）を使い続けてもかまいません。内蔵のほうがつながっていないときは、アプリの VPN を通して Synology に届きます。内蔵だけで足りるなら、スマホの Tailscale アプリは消してよい
