@@ -59,7 +59,8 @@ class Net(private val ctx: Context, private val prefs: Prefs) {
                 if (ms > 3000 && !path.startsWith("/api/upload") && !path.startsWith("/api/original")) AppLog.time("遅い通信 $path", ms)
                 r
             } catch (e: java.io.IOException) {
-                AppLog.error("Synology $path: つながらない", e)
+                // the app gave up on it itself (the screen was left, a newer request replaced it): not a failure
+                if (!chain.call().isCanceled()) AppLog.error("Synology $path: つながらない", e)
                 throw e
             }
         }
