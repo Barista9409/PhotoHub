@@ -40,6 +40,8 @@ class SyncEngine(private val app: PhotoHubApp) {
                     light: Boolean = false): Result =
         withContext(Dispatchers.IO) {
             val api = app.net.api(force = true) ?: return@withContext Result(0, 0, 0, "Synologyに接続できません")
+            // changes made on this phone first, so the lists below already carry them (no flicker back)
+            try { Outbox.flush(app) } catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e }
             // phone folders -> albums on the NAS first, so the delta below already carries them
             try { app.indexer.pushFolderAlbums(api) } catch (_: Exception) {}
             var cursor = prefs.current().cursor

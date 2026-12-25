@@ -198,9 +198,8 @@ fun AlbumsScreen(onAlbum: (Long, String) -> Unit, onFolder: (String) -> Unit = {
                 androidx.compose.material3.TextButton(enabled = asAlbum != null, onClick = {
                     folderMenu = null
                     scope.launch {
-                        pullMsg = try { app.net.api()!!.deleteAlbum(asAlbum!!.id); "「$bucket」アルバムを外しました" }
-                                  catch (e: Exception) { "外せませんでした（${e.message}）" }
-                        com.photohub.app.data.SyncWorker.runNow(app)
+                        com.photohub.app.data.Outbox.add(app, com.photohub.app.data.Outbox.AlbumDelete(listOf(asAlbum!!.id)))
+                        pullMsg = "「$bucket」アルバムを外しました"
                     }
                 }) { Text(if (asAlbum != null) "Synologyのアルバムから外す" else "Synologyにアルバムはありません") }
                 androidx.compose.material3.TextButton({
@@ -227,10 +226,8 @@ fun AlbumsScreen(onAlbum: (Long, String) -> Unit, onFolder: (String) -> Unit = {
                 val ids = list.map { it.id }
                 mergeOf = null; picked = emptySet()
                 scope.launch {
-                    pullMsg = try { app.net.api()!!.mergeAlbums(com.photohub.app.data.api.AlbumMergeBody(ids, name.trim())); "「${name.trim()}」にまとめました" }
-                              catch (e: retrofit2.HttpException) { if (e.code() == 404) "Synology側が古い版です" else "まとめられませんでした（HTTP ${e.code()}）" }
-                              catch (e: Exception) { "まとめられませんでした（${e.message}）" }
-                    com.photohub.app.data.SyncWorker.runNow(app)
+                    com.photohub.app.data.Outbox.add(app, com.photohub.app.data.Outbox.AlbumMerge(ids, name.trim()))
+                    pullMsg = "「${name.trim()}」にまとめました"
                 }
             }) { Text("まとめる") } },
             dismissButton = { androidx.compose.material3.TextButton({ mergeOf = null }) { Text("やめる") } })
@@ -243,18 +240,10 @@ fun AlbumsScreen(onAlbum: (Long, String) -> Unit, onFolder: (String) -> Unit = {
             val ids = chosen.map { it.id }
             picked = emptySet()
             scope.launch {
-                val api = app.net.api()
-                pullMsg = if (api == null) "Synologyにつながりません" else try {
-                    var trashed = 0
-                    if (withPhotos) {
-                        val hs = app.db.media().albumHashes(ids)
-                        hs.chunked(500).forEach { trashed += api.deleteMedia(com.photohub.app.data.api.HashesBody(it))["trashed"] ?: 0 }
-                    }
-                    var gone = 0
-                    ids.forEach { id -> try { api.deleteAlbum(id); gone++ } catch (_: Exception) {} }
-                    "アルバム $gone 件を削除しました" + if (withPhotos) "（写真 $trashed 件をゴミ箱へ）" else ""
-                } catch (e: Exception) { "削除できませんでした（${e.message}）" }
-                com.photohub.app.data.SyncWorker.runNow(app)
+                val hs = if (withPhotos) app.db.media().albumHashes(ids) else emptyList()
+                if (hs.isNotEmpty()) com.photohub.app.data.Outbox.add(app, com.photohub.app.data.Outbox.Trash(hs))
+                com.photohub.app.data.Outbox.add(app, com.photohub.app.data.Outbox.AlbumDelete(ids))
+                pullMsg = "アルバム ${ids.size} 件を削除しました" + if (withPhotos) "（写真 ${hs.size} 件をゴミ箱へ）" else ""
             }
         }
         androidx.compose.material3.AlertDialog(onDismissRequest = { askDelete = false },
@@ -513,8 +502,7 @@ fun AlbumScreen(albumId: Long, onOpen: (List<TimelineItem>, Int) -> Unit, onDele
             text = { OutlinedTextField(v, { v = it }, singleLine = true) },
             confirmButton = { androidx.compose.material3.TextButton(enabled = v.isNotBlank(), onClick = {
                 rename = null
-                scope.launch { try { app.net.api()!!.renameAlbum(albumId, com.photohub.app.data.api.AlbumNameBody(v.trim())) } catch (_: Exception) {}
-                    com.photohub.app.data.SyncWorker.runNow(ctx) }
+                scope.launch { com.photohub.app.data.Outbox.add(app, com.photohub.app.data.Outbox.AlbumRename(albumId, v.trim())) }
             }) { Text("変える") } },
             dismissButton = { androidx.compose.material3.TextButton({ rename = null }) { Text("やめる") } })
     }
@@ -536,8 +524,8 @@ fun AlbumScreen(albumId: Long, onOpen: (List<TimelineItem>, Int) -> Unit, onDele
         text = { Text("アルバムだけを消します。中の写真は消えません。" + if (album?.origin == "synology") "Synology Photosのアルバムも消えます。" else "") },
         confirmButton = { androidx.compose.material3.TextButton({
             confirmDelete = false
-            scope.launch { try { app.net.api()!!.deleteAlbum(albumId) } catch (_: Exception) {}
-                com.photohub.app.data.SyncWorker.runNow(ctx); onDeleted() }
+            onDeleted()
+            app.scope.launch { com.photohub.app.data.Outbox.add(app, com.photohub.app.data.Outbox.AlbumDelete(listOf(albumId))) }
         }) { Text("削除") } },
         dismissButton = { androidx.compose.material3.TextButton({ confirmDelete = false }) { Text("やめる") } })
 }
@@ -747,7 +735,8 @@ fun AddToAlbumDialog(items: List<TimelineItem>, onDone: (String?) -> Unit) {
                     items(albums, key = { it.id }) { a ->
                         Text(a.name + if (a.shared) "（家族）" else "", modifier = Modifier.fillMaxWidth()
                             .clickable(enabled = hashes.isNotEmpty()) {
-                                finish { app.net.api()!!.addToAlbum(a.id, com.photohub.app.data.api.HashesBody(hashes)); "「${a.name}」に追加しました" }
+                                app.scope.launch { com.photohub.app.data.Outbox.add(app, com.photohub.app.data.Outbox.AlbumAdd(a.id, hashes)) }
+                                onDone("「${a.name}」に追加しました")
                             }.padding(vertical = 10.dp))
                     }
                 }
@@ -820,10 +809,8 @@ fun SelectableAlbumGrid(albums: List<com.photohub.app.data.db.AlbumWithCount>, o
                 val ids = list.map { it.id }
                 mergeOf = null; picked = emptySet()
                 scope.launch {
-                    msg = try { app.net.api()!!.mergeAlbums(com.photohub.app.data.api.AlbumMergeBody(ids, name.trim())); "「${name.trim()}」にまとめました" }
-                          catch (e: retrofit2.HttpException) { if (e.code() == 404) "Synology側が古い版です" else "まとめられませんでした（HTTP ${e.code()}）" }
-                          catch (e: Exception) { "まとめられませんでした（${e.message}）" }
-                    com.photohub.app.data.SyncWorker.runNow(app)
+                    com.photohub.app.data.Outbox.add(app, com.photohub.app.data.Outbox.AlbumMerge(ids, name.trim()))
+                    msg = "「${name.trim()}」にまとめました"
                 }
             }) { Text("まとめる") } },
             dismissButton = { androidx.compose.material3.TextButton({ mergeOf = null }) { Text("やめる") } })
@@ -838,10 +825,8 @@ fun SelectableAlbumGrid(albums: List<com.photohub.app.data.db.AlbumWithCount>, o
                 val ids = chosen.map { it.id }
                 picked = emptySet()
                 scope.launch {
-                    var gone = 0
-                    ids.forEach { id -> try { app.net.api()!!.deleteAlbum(id); gone++ } catch (_: Exception) {} }
-                    msg = "アルバム $gone 件を削除しました"
-                    com.photohub.app.data.SyncWorker.runNow(app)
+                    com.photohub.app.data.Outbox.add(app, com.photohub.app.data.Outbox.AlbumDelete(ids))
+                    msg = "アルバム ${ids.size} 件を削除しました"
                 }
             }) { Text("削除", color = MaterialTheme.colorScheme.error) } },
             dismissButton = { androidx.compose.material3.TextButton({ askDelete = false }) { Text("やめる") } })
@@ -874,11 +859,10 @@ fun PickForAlbumScreen(albumId: Long, onDone: () -> Unit) {
         scope.launch {
             val msg = when {
                 hashes.isEmpty() -> "Synologyにある写真を選んでください（スマホにしかない写真は、送ったあとで追加できます）"
-                else -> try {
-                    app.net.api()!!.addToAlbum(albumId, com.photohub.app.data.api.HashesBody(hashes))
-                    com.photohub.app.data.SyncWorker.runNow(ctx, light = true)
+                else -> {
+                    com.photohub.app.data.Outbox.add(app, com.photohub.app.data.Outbox.AlbumAdd(albumId, hashes))
                     "${hashes.size} 枚を追加しました" + if (hashes.size < list.size) "（スマホにしかない ${list.size - hashes.size} 枚は、送ったあとで追加できます）" else ""
-                } catch (e: Exception) { "追加できませんでした（${e.message}）" }
+                }
             }
             android.widget.Toast.makeText(ctx, msg, android.widget.Toast.LENGTH_LONG).show()
             if (hashes.isNotEmpty()) onDone()

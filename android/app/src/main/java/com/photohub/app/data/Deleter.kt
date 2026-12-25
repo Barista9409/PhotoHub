@@ -49,17 +49,9 @@ object Deleter {
             coroutineScope {
                 val nasJob = async {
                     if (hashes.isEmpty()) return@async
-                    val before = dao.remoteByHashes(hashes)   // to put back if the Synology says no
-                    dao.deleteRemote(hashes)
-                    val api = app.net.api()
-                    try {
-                        if (api == null) throw IllegalStateException("Synologyにつながりません")
-                        hashes.chunked(500).forEach { trashed += api.deleteMedia(HashesBody(it))["trashed"] ?: 0 }
-                    } catch (e: Exception) {
-                        error = "Synologyで削除できませんでした（${e.message}）。元に戻しました"
-                        dao.upsertRemote(before)
-                        unhide(items.filter { it.hash != null }.map { it.itemKey })
-                    }
+                    // off the phone's list now; the Synology is told in the background (also later, when offline)
+                    Outbox.add(app, Outbox.Trash(hashes))
+                    trashed = hashes.size
                 }
                 val driveJob = async {
                     if (onDrive.isEmpty()) return@async

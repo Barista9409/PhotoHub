@@ -96,9 +96,8 @@ fun AlbumPickMenu(chosen: List<AlbumWithCount>, report: (String?) -> Unit, clear
             confirmButton = { TextButton(enabled = v.isNotBlank(), onClick = {
                 rename = null; clear()
                 scope.launch {
-                    report(try { app.net.api()!!.renameAlbum(a.id, com.photohub.app.data.api.AlbumNameBody(v.trim())); "名前を「${v.trim()}」にしました" }
-                           catch (e: Exception) { "名前を変えられませんでした（${e.message}）" })
-                    com.photohub.app.data.SyncWorker.runNow(app, light = true)
+                    com.photohub.app.data.Outbox.add(app, com.photohub.app.data.Outbox.AlbumRename(a.id, v.trim()))
+                    report("名前を「${v.trim()}」にしました")
                 }
             }) { Text("変える") } },
             dismissButton = { TextButton({ rename = null }) { Text("やめる") } })

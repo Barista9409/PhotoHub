@@ -203,9 +203,8 @@ fun ViewerScreen(start: Int, onBack: () -> Unit) {
                             confirmButton = { TextButton({
                                 editing = false
                                 scope.launch {
-                                    try { app.net.api()!!.setMemo(cur.hash, com.photohub.app.data.api.MemoBody(v)); memo = v.trim()
-                                          com.photohub.app.data.SyncWorker.runNow(ctx, light = true) }
-                                    catch (e: Exception) { message = "メモを保存できませんでした（Synologyにつながると保存できます）" }
+                                    memo = v.trim()
+                                    com.photohub.app.data.Outbox.add(app, com.photohub.app.data.Outbox.Memo(cur.hash, v))
                                 }
                             }) { Text("保存") } },
                             dismissButton = { TextButton({ editing = false }) { Text("やめる") } })

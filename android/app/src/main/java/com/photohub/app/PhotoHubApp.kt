@@ -70,6 +70,7 @@ class PhotoHubApp : Application(), Configuration.Provider, SingletonImageLoader.
                 .collect { l -> com.photohub.app.ui.UiState.rots.value = l.associate { it.hash to it.rot } }
         }
         indexer = LocalIndexer(this, db.media())
+        com.photohub.app.data.Outbox.init(this)   // changes made while the Synology could not be reached
         updater = Updater(this)
         drive = com.photohub.app.data.DriveClient(this)
         OsmConfig.getInstance().apply {

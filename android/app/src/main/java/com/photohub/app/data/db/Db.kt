@@ -309,6 +309,31 @@ interface MediaDao {
     @Query("DELETE FROM remote_media WHERE hash IN (:hashes)")
     suspend fun deleteRemote(hashes: List<String>)
 
+    // --- changes shown at once, before the Synology has them (Outbox) ---
+    @Query("UPDATE album SET rev = (SELECT COALESCE(MAX(rev), 0) + 1 FROM album) WHERE id = :id")
+    suspend fun touchAlbum(id: Long)
+
+    @Query("UPDATE album SET name = :name WHERE id = :id")
+    suspend fun renameAlbumLocal(id: Long, name: String)
+
+    @Query("DELETE FROM album WHERE id IN (:ids)")
+    suspend fun deleteAlbumRows(ids: List<Long>)
+
+    @Query("DELETE FROM album_media WHERE albumId IN (:ids)")
+    suspend fun deleteAlbumLinksOf(ids: List<Long>)
+
+    @Transaction
+    suspend fun deleteAlbumsLocal(ids: List<Long>) { deleteAlbumLinksOf(ids); deleteAlbumRows(ids) }
+
+    @Query("DELETE FROM album_media WHERE albumId = :id AND hash IN (:hashes)")
+    suspend fun removeAlbumLinks(id: Long, hashes: List<String>)
+
+    @Query("UPDATE remote_media SET space = :to WHERE space = :from AND hash IN (:hashes)")
+    suspend fun setSpace(hashes: List<String>, from: String, to: String)
+
+    @Query("UPDATE remote_media SET description = :text WHERE hash = :hash")
+    suspend fun setDescription(hash: String, text: String?)
+
     @Query("DELETE FROM album_media WHERE hash IN (:hashes)")
     suspend fun clearAlbumLinks(hashes: List<String>)
 

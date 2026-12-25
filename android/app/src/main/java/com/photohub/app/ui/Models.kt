@@ -57,15 +57,12 @@ fun turned(app: PhotoHubApp, item: TimelineItem, data: Any?): Any? =
     else ImageRequest.Builder(app).data(data).transformations(Rotate(item.rot)).build()
 
 /** Rotate photos on the Synology (90 = clockwise); the phone shows it right away. */
-suspend fun rotatePhotos(app: PhotoHubApp, hashes: List<String>, degrees: Int): String = try {
-    val api = app.net.api() ?: return "Synologyにつながりません"
-    val r = api.rotate(com.photohub.app.data.api.RotateBody(hashes, degrees)).rotation
-    r.forEach { (h, rot) -> app.db.media().setRot(h, rot) }
-    UiState.rots.value = UiState.rots.value + r
-    if (r.isEmpty()) "回転できる写真がありません（動画やスマホにしかない写真は回せません）" else "${r.size} 枚を回転しました"
-} catch (e: retrofit2.HttpException) {
-    if (e.code() == 404) "Synology側が古い版です。新しい版に更新してください" else "回転できませんでした（HTTP ${e.code()}）"
-} catch (e: Exception) { "Synologyにつながりません" }
+suspend fun rotatePhotos(app: PhotoHubApp, hashes: List<String>, degrees: Int): String {
+    val n = app.db.media().remoteByHashes(hashes).count { it.kind != "video" }
+    if (n == 0) return "回転できる写真がありません（動画やスマホにしかない写真は回せません）"
+    com.photohub.app.data.Outbox.add(app, com.photohub.app.data.Outbox.Rotate(hashes, degrees))
+    return "$n 枚を回転しました"
+}
 
 /** The item with its latest turn (lists handed to the viewer are snapshots). */
 private fun current(item: TimelineItem): TimelineItem =

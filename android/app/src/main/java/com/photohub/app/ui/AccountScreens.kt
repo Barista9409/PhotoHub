@@ -204,6 +204,9 @@ fun AccountHub(open: (Dest) -> Unit, onLoggedOut: () -> Unit) {
                         .format(java.util.Date(last.first)), true)
                     else -> StatusPill("同期：まだです", false)
                 }
+                // changes made on this phone that the Synology has not been told yet (sent when it answers)
+                val ops by com.photohub.app.data.Outbox.pending.collectAsState()
+                if (ops > 0) StatusPill("Synologyへの反映待ち：操作 $ops 件", false)
                 if (status?.apply == false) StatusPill("試運転中", false)
             }
             if (base == null && cur.remoteUrl.isBlank())

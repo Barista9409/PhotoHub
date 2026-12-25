@@ -82,21 +82,10 @@ private fun verb(how: SpaceHow) = when (how) { SpaceHow.SHARE -> "共有"; Space
 /** Photos: runs the choice on the Synology and returns the message to show. */
 suspend fun runSpace(app: PhotoHubApp, hashes: List<String>, toFamily: Boolean, how: SpaceHow): String {
     if (hashes.isEmpty()) return "Synologyにある写真を選んでください"
-    val api = app.net.api() ?: return "Synologyにつながりません"
-    val to = if (toFamily) "shared" else "mine"
-    return try {
-        val n = when (how) {
-            SpaceHow.SHARE -> api.familyShare(FavoriteBody(hashes, true))["changed"] ?: 0
-            SpaceHow.COPY -> api.copyMedia(MoveBody(hashes, to))["copied"] ?: 0
-            SpaceHow.MOVE -> (api.moveMedia(MoveBody(hashes, to))["moved"] ?: 0) +
-                // a photo that was only shared (not moved) goes back to being just mine
-                (if (!toFamily) api.familyShare(FavoriteBody(hashes, false))["changed"] ?: 0 else 0)
-        }
-        val place = if (toFamily) "ファミリー" else "マイフォト"
-        if (n == 0) "${verb(how)}する写真はありませんでした（もう${place}にある写真です）"
-        else "$n 枚を${place}へ${verb(how)}しました"
-    } catch (e: Exception) { failed(e, verb(how)) }
-    finally { com.photohub.app.data.SyncWorker.runNow(app, light = true) }
+    // shown at once; the Synology moves the files in the background
+    com.photohub.app.data.Outbox.add(app, com.photohub.app.data.Outbox.Space(hashes, toFamily, how.name))
+    val place = if (toFamily) "ファミリー" else "マイフォト"
+    return "${hashes.size} 枚を${place}へ${verb(how)}しました"
 }
 
 /** An album: the same, for the album and its photos. */

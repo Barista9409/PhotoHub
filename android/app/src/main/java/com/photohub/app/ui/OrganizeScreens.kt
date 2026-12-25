@@ -290,7 +290,12 @@ fun TrashScreen() {
             Text(if (d.items.isEmpty()) "ゴミ箱は空です" else "消した写真は ${d.days} 日間ここに残り、そのあと自動で完全に削除されます。家族の共有の写真は、家族みんなのゴミ箱に出ます。",
                 style = MaterialTheme.typography.bodySmall)
             if (d.items.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(enabled = selected.isNotEmpty(), onClick = { act { app.net.api()!!.restore(HashesBody(selected.toList())) } }) {
+                Button(enabled = selected.isNotEmpty(), onClick = {
+                    // off this list at once; back in the photos after the Synology has them
+                    val back = selected
+                    data = d.copy(items = d.items.filter { it.hash !in back }); selected = emptySet()
+                    scope.launch { com.photohub.app.data.Outbox.add(app, com.photohub.app.data.Outbox.Restore(back.toList())) }
+                }) {
                     Text(if (selected.isEmpty()) "元に戻す" else "${selected.size} 件を元に戻す")
                 }
                 OutlinedButton({ confirmEmpty = if (selected.isEmpty()) d.items.map { it.hash } else selected.toList() }) {

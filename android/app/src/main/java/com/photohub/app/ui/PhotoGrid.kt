@@ -362,9 +362,8 @@ fun MediaGrid(allItems: List<TimelineItem>, onOpen: (List<TimelineItem>, Int) ->
                     val hs = onSyno().map { it.hash!! }
                     selected = emptySet()
                     scope.launch {
-                        toast = try { app.net.api()!!.removeFromAlbum(id, com.photohub.app.data.api.HashesBody(hs)); "${hs.size} 枚をこのアルバムから外しました（写真は消えません）" }
-                                catch (e: Exception) { "外せませんでした（${e.message}）" }
-                        com.photohub.app.data.SyncWorker.runNow(ctx)
+                        com.photohub.app.data.Outbox.add(app, com.photohub.app.data.Outbox.AlbumRemove(id, hs))
+                        toast = "${hs.size} 枚をこのアルバムから外しました（写真は消えません）"
                     }
                 }
                 if (onPick != null) Row(Modifier.padding(horizontal = 4.dp).height(56.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -468,9 +467,8 @@ fun MediaGrid(allItems: List<TimelineItem>, onOpen: (List<TimelineItem>, Int) ->
                 val day = java.time.Instant.ofEpochMilli(state.selectedDateMillis!!).atZone(java.time.ZoneOffset.UTC).toLocalDate().toString()
                 dateOf = null; selected = emptySet()
                 scope.launch {
-                    toast = try { "${app.net.api()!!.setDate(com.photohub.app.data.api.SetDateBody(list.map { it.hash!! }, day))["changed"] ?: 0} 枚の日付を $day にしました" }
-                            catch (e: Exception) { "変更できませんでした（${e.message}）" }
-                    com.photohub.app.data.SyncWorker.runNow(ctx)
+                    com.photohub.app.data.Outbox.add(app, com.photohub.app.data.Outbox.SetDate(list.map { it.hash!! }, day))
+                    toast = "${list.size} 枚の日付を $day にしました（Synologyで書き換えたあと並びに出ます）"
                 }
             }) { Text(if (list.isEmpty()) "Synologyにある写真を選んでください" else "${list.size} 枚をこの日付にする") } },
             dismissButton = { TextButton({ dateOf = null }) { Text("やめる") } }) {
