@@ -486,7 +486,8 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
                 if (s.backupDrive) add("ドライブへ ${r.toDrive} 枚・整理 ${r.removedFromDrive} 枚")
             }
             app.prefs.setLastBackup(System.currentTimeMillis(), "${r.message}：" + parts.joinToString("・"))
-            SyncWorker.runNow(applicationContext)  // marks (NAS / Drive) refresh
+            // marks (NAS / Drive) refresh; out of reach there is nothing to fetch (it only filled the error record every hour)
+            if (app.net.baseUrl() != null) SyncWorker.runNow(applicationContext)
             androidx.work.ListenableWorker.Result.success()
         } catch (e: Exception) {
             if (e !is kotlinx.coroutines.CancellationException) AppLog.error("バックアップ", e)   // stopped by Android (a newer run took over): not a failure

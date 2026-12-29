@@ -105,9 +105,17 @@ class Net(private val ctx: Context, private val prefs: Prefs) {
     private val tsProbeClient = OkHttpClient.Builder()
         .connectTimeout(3, TimeUnit.SECONDS).readTimeout(12, TimeUnit.SECONDS).build()
 
-    private fun answers(base: String): Boolean = try {
-        (if (base.startsWith("http://127.0.0.1:")) tsProbeClient else probeClient).newCall(Request.Builder().url("$base/api/health").build()).execute().use { it.isSuccessful }
+    /** Why the last search for the Synology found nothing (for the error record; no addresses). */
+    @Volatile var lastFailure: String = ""
+        private set
+
+    private fun answers(base: String, why: ((String) -> Unit)? = null): Boolean = try {
+        (if (base.startsWith("http://127.0.0.1:")) tsProbeClient else probeClient).newCall(Request.Builder().url("$base/api/health").build()).execute().use {
+            if (!it.isSuccessful) why?.invoke("HTTP ${it.code}")
+            it.isSuccessful
+        }
     } catch (e: Exception) {
+        why?.invoke(e.javaClass.simpleName)
         false
     }
 
@@ -126,7 +134,13 @@ class Net(private val ctx: Context, private val prefs: Prefs) {
         val viaTs = ts.localBase(s.remoteUrl) ?: ""
         val ordered = (if (away) listOf(viaTs, s.remoteUrl, s.lanUrl) else listOf(s.lanUrl, viaTs, s.remoteUrl))
             .filter { it.isNotBlank() }
-        val found = ordered.firstOrNull { answers(it) }
+        val tried = mutableListOf<String>()
+        val found = ordered.firstOrNull { base ->
+            val label = when (base) { viaTs -> "内蔵Tailscale"; s.lanUrl -> "自宅LAN"; else -> "Tailscaleのアプリ" }
+            answers(base) { tried += "$label: $it" }
+        }
+        if (found == null) lastFailure = "回線=${if (onWifi) "Wi-Fi" else "Wi-Fi以外"} 判定=${if (away) "外出先" else "自宅"} " +
+            "内蔵Tailscale=${ts.state()} ／ " + tried.joinToString("、").ifBlank { "試す接続先なし" }
         cachedBase = found
         cachedAt = now
         found

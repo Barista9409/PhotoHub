@@ -45,7 +45,7 @@ class Lists(ctx: Context, db: AppDb, scope: CoroutineScope) {
     @Volatile private var parts: Pair<Long, com.photohub.app.data.db.TimelineParts>? = null
     private suspend fun freshParts(): com.photohub.app.data.db.TimelineParts = partsLock.withLock {
         parts?.takeIf { System.currentTimeMillis() - it.first < 3_000 }?.second
-            ?: dao.timelineParts().also { parts = System.currentTimeMillis() to it }
+            ?: AppLog.timed("写真一覧（表を読む）") { dao.timelineParts() }.also { parts = System.currentTimeMillis() to it }
     }
 
     /** A rebuilt list keeps the item objects of the last one where nothing changed: one copy in memory, not two. */
@@ -105,7 +105,13 @@ fun <T> com.photohub.app.data.db.AppDb.watch(vararg tables: String, read: suspen
     kotlinx.coroutines.flow.merge(invalidationTracker.createFlow(*tables), DbBusy.busy.drop(1).filter { !it })
         .conflate()
         .transform { emit(Unit); delay(if (DbBusy.busy.value) 30_000L else 2_000L) }   // at most this often
-        .mapLatest { read() }
+        .mapLatest {
+            val t0 = System.currentTimeMillis()
+            try { read() } catch (e: kotlinx.coroutines.CancellationException) {
+                AppLog.time("一覧の作り直しを途中でやめた（${tables.first()}）", System.currentTimeMillis() - t0)   // a newer change came first
+                throw e
+            }
+        }
         .distinctUntilChanged()
         .keepGoing()
 

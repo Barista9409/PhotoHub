@@ -992,6 +992,7 @@ fun ServerVersionRow() {
                 // no answer (out of home and Tailscale not through yet) is "cannot reach", not "very old"
                 app.net.api()?.health()?.let { h -> h["build"]?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content } ?: "" }
             }
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e   // the screen was left: not a failure
         } catch (e: Throwable) { com.photohub.app.data.AppLog.error("Synology側の版", e); null }
         if (build == null) { server = "Synologyにつながりません（押すともう一度）"; return@LaunchedEffect }
         val mine = com.photohub.app.data.Updater.ServerBuild.parse(build)

@@ -1,5 +1,7 @@
 package com.photohub.app.data
 
+import android.app.ActivityManager
+import android.app.ApplicationExitInfo
 import android.content.Context
 import android.os.Build
 import kotlinx.coroutines.Dispatchers
@@ -23,7 +25,7 @@ class TsNet(private val ctx: Context) {
         get() = sp.getBoolean("on2", false)
         set(v) {
             sp.edit().putBoolean("on2", v).putBoolean("crashed", false).apply()
-            if (!v) stop()
+            if (!v) { stop(); sp.edit().putBoolean("inflight", false).apply() }
         }
 
     /** The app ended while it was starting last time: it was turned off by itself. */
@@ -35,11 +37,27 @@ class TsNet(private val ctx: Context) {
         val text = try { if (f.exists()) f.readText() else "" } catch (_: Exception) { "" }
         if (text.isNotBlank()) AppLog.error("内蔵Tailscaleでアプリが止まった", RuntimeException(text.take(6000)))
         try { f.delete() } catch (_: Exception) {}
-        // started last time and the app did not live a minute after: it was the cause - off until turned on again
+        // started last time and the app did not live a minute after. Being swiped away, updated or cleared from
+        // memory is not a crash: Android knows why it ended. Only a crash turns it off until turned on again.
         if (sp.getBoolean("inflight", false)) {
+            val exit = lastExit(sp.getInt("pid", 0))
+            if (text.isBlank() && exit != null && !isCrash(exit.reason, exit.status)) {
+                sp.edit().putBoolean("inflight", false).commit()
+                return
+            }
             sp.edit().putBoolean("inflight", false).putBoolean("on2", false).putBoolean("crashed", true).commit()
-            if (text.isBlank()) AppLog.error("内蔵Tailscaleでアプリが止まった（記録なし）")
+            if (text.isBlank()) AppLog.error("内蔵Tailscaleでアプリが止まった（記録なし）",
+                msg = exit?.let { "reason=${it.reason} status=${it.status} ${it.description ?: ""}" } ?: "終わった理由は不明")
         }
+    }
+
+    /** How Android says that process ended; null when it does not know (before Android 11, or no record). */
+    private fun lastExit(pid: Int): ApplicationExitInfo? {
+        if (Build.VERSION.SDK_INT < 30 || pid == 0) return null
+        return try {
+            ctx.getSystemService(ActivityManager::class.java)
+                .getHistoricalProcessExitReasons(ctx.packageName, pid, 1).firstOrNull()
+        } catch (_: Exception) { null }
     }
 
     /** Starts it when it is on (returns at once; it comes up in the background). */
@@ -51,7 +69,7 @@ class TsNet(private val ctx: Context) {
             if (user.isNotBlank()) sp.edit().putString("user", user).apply()
             val name = listOf("photohub", who, Build.MODEL).filter { it.isNotBlank() }.joinToString("-")
                 .lowercase().replace(Regex("[^a-z0-9-]+"), "-").trim('-').take(60)
-            sp.edit().putBoolean("inflight", true).commit()
+            sp.edit().putBoolean("inflight", true).putInt("pid", android.os.Process.myPid()).commit()
             // Go reads these once, when the library loads: places an app can write to
             try {
                 android.system.Os.setenv("HOME", dir.absolutePath, true)
@@ -105,5 +123,19 @@ class TsNet(private val ctx: Context) {
             if (com.photohub.ts.tsbridge.Tsbridge.state() != "Running") return null
             "http://127.0.0.1:" + com.photohub.ts.tsbridge.Tsbridge.forward("$host:$port")
         } catch (_: Throwable) { null }
+    }
+
+    companion object {
+        /** Did the app end by itself failing (as opposed to being closed, updated or cleared from memory)?
+         *  Unknown reasons count as a failure: turning it off is the safe side. */
+        fun isCrash(reason: Int, status: Int): Boolean = when (reason) {
+            ApplicationExitInfo.REASON_USER_REQUESTED, ApplicationExitInfo.REASON_USER_STOPPED,
+            ApplicationExitInfo.REASON_LOW_MEMORY, ApplicationExitInfo.REASON_PERMISSION_CHANGE,
+            ApplicationExitInfo.REASON_DEPENDENCY_DIED, ApplicationExitInfo.REASON_FREEZER,
+            ApplicationExitInfo.REASON_PACKAGE_STATE_CHANGE, ApplicationExitInfo.REASON_PACKAGE_UPDATED,
+            ApplicationExitInfo.REASON_OTHER -> false
+            ApplicationExitInfo.REASON_SIGNALED -> status != 9   // SIGKILL: the system took it away
+            else -> true
+        }
     }
 }
